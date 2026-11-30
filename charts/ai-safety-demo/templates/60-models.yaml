@@ -25,6 +25,7 @@ metadata:
   namespace: {{ .Values.models.namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.modelsRuntimes | default "3" | quote }}
+    argocd.argoproj.io/sync-options: ServerSideApply=true
     opendatahub.io/apiProtocol: REST
     opendatahub.io/template-name: vllm-cuda-runtime-template
 spec:
@@ -58,6 +59,7 @@ metadata:
   namespace: {{ .Values.models.namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.modelsRuntimes | default "6" | quote }}
+    argocd.argoproj.io/sync-options: ServerSideApply=true
     opendatahub.io/apiProtocol: REST
     opendatahub.io/template-name: vllm-cuda-runtime-template
 spec:
@@ -100,6 +102,7 @@ metadata:
     opendatahub.io/dashboard: "true"
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.models | default "4" | quote }}
+    argocd.argoproj.io/sync-options: ServerSideApply=true
 spec:
   predictor:
     maxReplicas: 1
@@ -146,6 +149,7 @@ metadata:
     opendatahub.io/dashboard: "true"
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.models | default "4" | quote }}
+    argocd.argoproj.io/sync-options: ServerSideApply=true
 spec:
   predictor:
     maxReplicas: 1
