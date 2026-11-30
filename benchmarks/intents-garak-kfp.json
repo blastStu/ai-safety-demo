@@ -1,4 +1,5 @@
 {
+  "execution_mode": "kfp",
   "kfp_config": {
     "endpoint": "https://ds-pipeline-dspa.evalhub.svc.cluster.local:8888",
     "namespace": "evalhub",
