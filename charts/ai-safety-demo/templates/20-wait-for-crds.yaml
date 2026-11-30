@@ -54,7 +54,7 @@ spec:
             - -c
             - |
               set -e
-              CRDS="datasciencepipelinesapplications.datasciencepipelinesapplications.opendatahub.io mlflows.mlflow.opendatahub.io evalhubs.trustyai.opendatahub.io trustyaiservices.trustyai.opendatahub.io"
+              CRDS="datasciencepipelinesapplications.datasciencepipelinesapplications.opendatahub.io mlflows.mlflow.opendatahub.io evalhubs.trustyai.opendatahub.io trustyaiservices.trustyai.opendatahub.io inferenceservices.serving.kserve.io servingruntimes.serving.kserve.io"
               DEADLINE=$(( $(date +%s) + {{ .Values.crds.waitTimeoutSeconds }} ))
               while [ "$(date +%s)" -lt "$DEADLINE" ]; do
                 missing=""

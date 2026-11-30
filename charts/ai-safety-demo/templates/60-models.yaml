@@ -15,7 +15,7 @@ metadata:
   labels:
     opendatahub.io/dashboard: "true"
   annotations:
-    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.modelsNamespace | default "2" | quote }}
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.modelsNamespace | default "6" | quote }}
 ---
 # ServingRuntimes — vLLM CUDA (registry.redhat.io/rhaii-fast/vllm-cuda-rhel9)
 apiVersion: serving.kserve.io/v1alpha1
@@ -57,7 +57,7 @@ metadata:
   name: qwen-35b-a3b-fp8
   namespace: {{ .Values.models.namespace }}
   annotations:
-    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.modelsRuntimes | default "3" | quote }}
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.modelsRuntimes | default "6" | quote }}
     opendatahub.io/apiProtocol: REST
     opendatahub.io/template-name: vllm-cuda-runtime-template
 spec:
