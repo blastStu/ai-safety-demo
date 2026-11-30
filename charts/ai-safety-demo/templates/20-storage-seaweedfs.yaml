@@ -68,7 +68,7 @@ spec:
       containers:
         - name: seaweedfs
           image: {{ .Values.seaweedfs.image }}
-          args: ["server", "-dir=/tmp", "-s3", "-iam", "-filer", "-master.volumePreallocate=false"]
+          args: ["server", "-dir=/tmp", "-s3", "-iam", "-filer", "-master.volumePreallocate=false", "-volume.max=100", "-master.volumeSizeLimitMB=1024"]
           ports:
             - containerPort: 8333 # S3
             - containerPort: 8888 # filer

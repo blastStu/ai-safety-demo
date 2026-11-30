@@ -16,7 +16,7 @@ spec:
       containers:
         - name: seaweedfs
           image: ghcr.io/chrislusf/seaweedfs@sha256:6620371e8af8282056685c652d4637265698c9e2c2d59f9594e6ac333ad6c634
-          args: ["server", "-dir=/tmp", "-s3", "-iam", "-filer", "-master.volumePreallocate=false"]
+          args: ["server", "-dir=/tmp", "-s3", "-iam", "-filer", "-master.volumePreallocate=false", "-volume.max=100", "-master.volumeSizeLimitMB=1024"]
           ports:
             - containerPort: 8333 # S3
             - containerPort: 8888 # filer
