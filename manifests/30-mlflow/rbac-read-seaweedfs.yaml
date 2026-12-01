@@ -31,7 +31,10 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["create", "get", "update", "patch"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "update", "patch"]
     resourceNames: ["mlflow-s3-credentials"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

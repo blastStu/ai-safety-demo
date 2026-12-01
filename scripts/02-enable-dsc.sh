@@ -29,23 +29,36 @@ else
 fi
 echo
 
-echo "Waiting for DataScienceCluster and DashboardConfig to be created by the operator..."
+echo "Waiting for DataScienceCluster to be created by the operator (3.6 bare: may never auto-create)..."
 for i in $(seq 1 60); do
   oc get datasciencecluster default-dsc >/dev/null 2>&1 && break
   echo "Waiting for default-dsc to be created (attempt $i/60)..."
   sleep 5
 done
-for i in $(seq 1 60); do
-  oc get odhdashboardconfig odh-dashboard-config -n redhat-ods-applications >/dev/null 2>&1 && break
-  echo "Waiting for odh-dashboard-config to be created (attempt $i/60)..."
-  sleep 5
-done
+if ! oc get datasciencecluster default-dsc >/dev/null 2>&1; then
+  echo "default-dsc not found (expected on 3.6 bare) — creating from manifests/10-rhoai/dsc-patch.yaml..."
+  oc apply -f manifests/10-rhoai/dsc-patch.yaml
+fi
+# Dashboard config was removed in 3.6 (dashboard is now a DSC component); on 3.5 it still exists.
+if oc get odhdashboardconfig odh-dashboard-config -n redhat-ods-applications >/dev/null 2>&1; then
+  for i in $(seq 1 60); do
+    oc get odhdashboardconfig odh-dashboard-config -n redhat-ods-applications >/dev/null 2>&1 && break
+    echo "Waiting for odh-dashboard-config to be created (attempt $i/60)..."
+    sleep 5
+  done
+else
+  echo "OdhDashboardConfig not present (expected on 3.6) — skipping dashboard wait"
+fi
 
 echo "Current DSC phase: $(oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}' 2>/dev/null || echo 'not found')"
 echo "Patching default-dsc from manifests/10-rhoai/dsc-patch.yaml..."
 oc patch datasciencecluster default-dsc --type=merge --patch-file manifests/10-rhoai/dsc-patch.yaml
-echo "Patching OdhDashboardConfig (modelCapabilities + externalModels)..."
-oc patch odhdashboardconfig odh-dashboard-config -n redhat-ods-applications --type=merge --patch-file manifests/10-rhoai/odhdashboardconfig-patch.yaml
+echo "Patching OdhDashboardConfig (modelCapabilities + externalModels) — best-effort (absent on 3.6)..."
+if oc get odhdashboardconfig odh-dashboard-config -n redhat-ods-applications >/dev/null 2>&1; then
+  oc patch odhdashboardconfig odh-dashboard-config -n redhat-ods-applications --type=merge --patch-file manifests/10-rhoai/odhdashboardconfig-patch.yaml
+else
+  echo "OdhDashboardConfig not present (expected on 3.6) — skipping"
+fi
 echo "Waiting for DSC Ready (can take a few minutes)..."
 oc wait --for=condition=Ready datasciencecluster/default-dsc --timeout=600s || true
 oc get datasciencecluster default-dsc -o jsonpath='DSC phase: {.status.phase}{"\n"}'

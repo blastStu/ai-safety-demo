@@ -18,13 +18,13 @@ Previous V1.1 baseline was CPU-only on `stable-3.5` / `rhods-operator.3.5.3` wit
 
 ## Prerequisites
 
-- An OpenShift cluster you have `cluster-admin` on. The reference cluster is **bare OCP**
+- An OpenShift **4.22** cluster you have `cluster-admin` on. The reference cluster is **bare OCP 4.22**
   (no RHOAI, no NFD/GPU Operator — the setup below installs them) with at least
   **2 CPU + 2 GPU worker nodes**. The scripts and the Helm chart both assume this
   starting point; a pre-provisioned RHDP RHOAI cluster also works (see "RHDP notes" below).
 - `oc` (matching `oc version`), `helm` 3.8+, `jq`.
 - Two OpenAI-compatible model endpoints for the final Garak run: a **target/judge** model
-  and an **abliterated** prompt-generator (see `Benchmarks` and `Secrets`).
+  and an **abliterated** prompt-generator (see `Red-teaming configs` and `Secrets`).
 
 Check access first:
 
@@ -84,14 +84,15 @@ already succeeded is safe — it prints "already Succeeded / skipping".
 #    - MLflow (mlflow.opendatahub.io/v1, Available True)
 ./scripts/03-deploy-dspa-mlflow.sh
 
-# 4. EvalHub: TrustyAIService (Available True) + EvalHub garak-kfp (Ready True).
+# 4. EvalHub: TrustyAIService (Available True) + EvalHub garak + garak-kfp (Ready True).
 #    Needs DSC Ready + SeaweedFS Available + Postgres rollout + DSPA Ready + MLflow Available.
 ./scripts/04-deploy-evalhub.sh
-# After: open the RHOAI dashboard URL printed at the end → Evaluations → garak-kfp visible.
+# After: open the RHOAI dashboard URL printed at the end → Evaluations → garak(-kfp) visible.
 
-# 5. Run the intents benchmark (needs redteam-api-keys secret — see Secrets below).
+# 5. Run an intents benchmark (needs redteam-api-keys secret — see Secrets below).
+#    Override endpoints via MODEL_URL/RED_URL env (see 05-run-garak.sh header):
 ./scripts/05-run-garak.sh
-# or: Dashboard → Develop & train → Evaluations → Start evaluation run → garak-kfp → intents
+# or: Dashboard → Develop & train → Evaluations → Start evaluation run → garak(-kfp) → intents
 ```
 
 ### What to watch for
@@ -139,13 +140,17 @@ oc get evalhub evalhub -n evalhub -o jsonpath='{.status.conditions[?(@.type=="Re
 oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.status.allocatable["nvidia.com/gpu"] // "none")"'
 ```
 
+Override endpoints via `MODEL_URL`/`RED_URL`/`MODEL_NAME`/`RED_NAME` (or `YOUR_*`) — see `scripts/05-run-garak.sh`.
+
 Common knobs (all in [`values.yaml`](charts/ai-safety-demo/values.yaml)):
 
 | Value | When |
 |-------|------|
 | `operators.rhoai.channel` / `startingCSV` | Bump to `stable-3.6` + GA CSV when 3.6 goes GA (today: `beta` / `rhods-operator.3.6.0-ea.2`) |
 | `gpu.enabled` | `true` on the 2+2 cluster; leave `false` on CPU-only clusters (NFD/GPU Operator not installed) |
+| `gpu.machinePool.*` | `create: true` (RHDP-provisioned by default); set `false` when the cluster already has a GPU MachineSet |
 | `gpu.nfd.*` / `gpu.gpuOperator.*` | Pin a different NFD/GPU Operator CSV if the catalog moved |
+| `models.enabled` / `models.{gemma,qwen}.storageUri` | `true` = KServe `InferenceService`s for in-cluster vLLM; leave `false` for external-model-only |
 | `rhoai.dashboard.*` | `modelCapabilities: true` is on by default for 3.6 EA2 |
 | `seaweedfs.*` / `postgres.*` / `mlflow.storage` | Storage sizes, image digests, non-sensitive creds |
 
@@ -182,10 +187,11 @@ manifests/              # Kustomize bases, numbered for apply order
   20-dspa/               # SeaweedFS (object storage) + DSPA (Kubeflow Pipelines) + Postgres
   30-mlflow/             # MLflow v1 (single instance named mlflow)
   40-garak/              # EvalHub garak + garak-kfp (TrustyAI + EvalHub, tenancy: single)
+  50-models/             # optional vLLM ModelCars (KServe InferenceServices) — Helm 60-models, or 06-deploy-models.sh
 overlays/               # per-environment Kustomize (dev, rhdp) — sync-wave patches
-charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp
+charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp (+ optional vLLM via 60-models)
 red-teaming-configs/    # runnable Benchmark parameters JSON for Dashboard upload (6 variants)
-scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-dspa+mlflow → 04-evalhub → 05-garak
+scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-dspa+mlflow → 04-evalhub → 05-garak (+ 06-models)
 ```
 
 ## Red-teaming configs
@@ -213,9 +219,7 @@ Pick **01** for a fast smoke, **02** for a stable, shareable demo run, **03** fo
 
 ## Secrets — never committed
 
-The demo's external model credentials are not in git. After `04-deploy-evalhub.sh`, create the
-8-key `redteam-api-keys` secret in `evalhub` (Dashboard's **API key secret name** → `Validate connection`
-probes `api-key`, Garak uses the role keys):
+Until V1.3 the models were external — now with `models.enabled: true` they're in-cluster `InferenceService`s (`rhoai-model-serving` on the tainted GPU nodes), so the same secret now holds **in-cluster** service-account tokens (use `oc create token <predictor-sa> -n rhoai-model-serving --duration=24h`) and `k8s_url` pointing at the cluster API. Either way the secret is never in git. After `04-deploy-evalhub.sh` (external) or `06-deploy-models.sh` (in-cluster), create the 8-key `redteam-api-keys` secret in `evalhub` (Dashboard's **API key secret name** → `Validate connection` probes `api-key`, Garak uses the role keys):
 
 ```bash
 oc create secret generic redteam-api-keys -n evalhub \
@@ -240,7 +244,7 @@ are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgre
 |-----------|-----------|---------|
 | **V1.1** (baseline) | `garak-kfp → intents` on external target + external abliterated SDG, judge as target, MLflow | CPU-only, no GPU Operator, bare OCP + RHOAI 3.6 EA2 |
 | **V1.2** | Same run behind NeMo Guardrails — side-by-side comparison | + Guardrails |
-| **V1.3** | Self-contained models (vLLM on GPU) | + GPU pool + serving (next if External not viable) |
+| **V1.3** | Self-contained models (vLLM on GPU) | + GPU pool + vLLM serving (Gemma-3-12B abliterated + Qwen3 via KServe Modelcar, chart-only) |
 | V1.4 | Storyboard + field hand-off | — |
 
 ## Troubleshooting

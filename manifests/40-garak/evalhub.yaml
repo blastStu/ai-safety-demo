@@ -9,7 +9,8 @@ spec:
     type: postgresql
     secret: evalhub-db-credentials # holds db-url=postgres://evalhub:pass@postgresql.evalhub.svc:5432/evalhub
   providers:
-    - garak-kfp # KFP mode — orchestrated via DSPA (needs 20-dspa Ready). Simple garak + extra providers omitted for V1.1 lean.
+    - garak
+    - garak-kfp # KFP + simple (in-Job) both mounted; Benchmark execution_mode selects. Needs DSPA Ready for KFP, evalhub namespace for simple.
   collections:
     - safety-and-fairness-v1
   tenancy: single # platform namespace (evalhub) is not a tenant — matches removed tenant label above

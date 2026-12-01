@@ -144,7 +144,9 @@ Common knobs:
 - `operators.rhoai.enabled` — set `false` when RHOAI is already installed; skips the
   Namespace/Subscription/approver, the DSC patch Job still runs.
 - `gpu.enabled` — enable NFD + GPU Operator when the cluster has a GPU machine pool. The pool
-  itself is provisioned outside the chart (RHDP cluster spec or `rosa create machinepool`).
+  itself is provisioned outside the chart (RHDP `gpu.machinePool.create: true` derived MachineSet or `rosa create machinepool`).
+- `gpu.machinePool.create` / `replicas` / `instanceType` — let the chart create the `g6e.2xlarge` MachineSet declaratively (IPI); disable when the catalog already did.
+- `models.enabled` — deploys `60-models.yaml` (KServe `ServingRuntime` + `InferenceService` for Gemma/Qwen, chart waits for KServe CRDs via `SkipDryRun` + `wait-for-rhoai-crds` gate); script path currently Helm-only.
 - `crds.waitTimeoutSeconds` — how long the CRD wait gate polls before failing (default 900).
 - `operators.approvalTimeoutSeconds` — how long each InstallPlan approver polls (default 900).
 - `rhoai.dsc.components.*` — component management states merged into `DataScienceCluster`.
