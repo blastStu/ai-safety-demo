@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the Garak intents benchmark via EvalHub (SDG → Baseline → SPO → TAP) and upload results to MLflow.
-# Prereqs: 00-04 green, and redteam-api-keys in evalhub (see README.md "Secrets" and benchmarks/intents-garak-kfp.json).
+# Prereqs: 00-04 green, and redteam-api-keys in evalhub (see README.md "Secrets" and red-teaming-configs/).
 
 set -euo pipefail
 

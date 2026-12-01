@@ -87,6 +87,7 @@ evalhub:
   # "single" — evalhub is the platform namespace, not a tenant.
   tenancy: single
   providers:
+    - garak
     - garak-kfp
   collections:
     - safety-and-fairness-v1

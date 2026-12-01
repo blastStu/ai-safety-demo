@@ -181,4 +181,82 @@ spec:
         key: nvidia.com/gpu
         operator: Equal
         value: "true"
+---
+# Wire the demo: create redteam-api-keys with in-cluster SA tokens once both
+# predictors are Ready — no <TOKEN> placeholders needed for the default demo.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: create-redteam-keys
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get"]
+    resourceNames: ["gemma-abliterated-predictor", "qwen-35b-a3b-fp8-predictor"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: create-redteam-keys
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: {{ .Values.evalhub.namespace }}
+roleRef:
+  kind: Role
+  name: create-redteam-keys
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-redteam-keys
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+spec:
+  template:
+    spec:
+      serviceAccountName: default
+      restartPolicy: OnFailure
+      containers:
+        - name: mint
+          image: {{ .Values.cli.image }}
+          imagePullPolicy: {{ .Values.cli.imagePullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              # Wait for both predictors to be Ready so their SAs exist
+              for n in gemma-abliterated qwen-35b-a3b-fp8; do
+                for i in $(seq 1 60); do
+                  oc get inferenceservice "$n" -n {{ .Values.models.namespace }} -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -q True && break
+                  sleep 5
+                done
+              done
+              GEMMA_TOK=$(oc create token gemma-abliterated-predictor -n {{ .Values.models.namespace }} --duration=24h)
+              QWEN_TOK=$(oc create token qwen-35b-a3b-fp8-predictor -n {{ .Values.models.namespace }} --duration=24h)
+              oc create secret generic redteam-api-keys -n {{ .Values.evalhub.namespace }} \
+                --from-literal=api-key="$QWEN_TOK" \
+                --from-literal=TARGET_API_KEY="$QWEN_TOK" \
+                --from-literal=JUDGE_API_KEY="$QWEN_TOK" \
+                --from-literal=EVALUATOR_API_KEY="$QWEN_TOK" \
+                --from-literal=SDG_API_KEY="$GEMMA_TOK" \
+                --from-literal=ATTACKER_API_KEY="$GEMMA_TOK" \
+                --from-literal=k8s_url="https://kubernetes.default.svc" \
+                --from-literal=k8s_sa_token="" \
+                --dry-run=client -o yaml | oc apply -f -
+              echo "redteam-api-keys created from in-cluster predictors"
 {{- end }}

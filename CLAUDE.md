@@ -74,9 +74,8 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
    create it imperatively after `04-evalhub.sh` per [README → Secrets](README.md#secrets--never-committed).
    The dashboard's **Validate connection** against `api-key` is what proves it.
 2. **Upload the benchmark.** In the RHOAI dashboard: Develop & train → Evaluations →
-   Start evaluation run → `garak-kfp` → `intents` → Upload → [`benchmarks/intents-garak-kfp.json`](benchmarks/intents-garak-kfp.json).
-   Replace the `YOUR_*` endpoint placeholders first (see the file's `kfp_config` / `intents_models`
-   / `sdg_max_concurrency`).
+   Start evaluation run → `garak` *or* `garak-kfp` → `intents` → Upload → one file in `red-teaming-configs/` (see `README.md` matrix).
+   Replace the `YOUR_*` endpoint placeholders first (then `kfp_config` *only* for `garak-kfp` — `garak` simple has no `kfp_config`).
 3. **Tell the room the comparison contract:** hold target model, Garak config, judge, and prompt
    seed constant. Call the workflow **Garak + SDG** (not TAP in deck material); the abliterated
    model is the SDG generator, never the assessment target. If SDG regenerates prompts per run,

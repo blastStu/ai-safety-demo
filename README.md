@@ -10,7 +10,7 @@ The stack below installs everything from scratch:
 > bare OpenShift → **RHOAI 3.6 EA2** (operator `beta`, CSV `rhods-operator.3.6.0-ea.2`) →
 > **NFD + NVIDIA GPU Operator** (GPU nodes become `nvidia.com/gpu` schedulable) →
 > **DSPA (Kubeflow Pipelines v2)** + **SeaweedFS** (S3) + **PostgreSQL** →
-> **MLflow** + **TrustyAIService + EvalHub `garak-kfp`** + **Benchmarks**
+> **MLflow** + **TrustyAIService + EvalHub `garak`/`garak-kfp`** + **Red-teaming configs**
 
 Previous V1.1 baseline was CPU-only on `stable-3.5` / `rhods-operator.3.5.3` with external models;
 3.6 keeps the same DSPA/MLflow/EvalHub contract (`DSPA Ready True`, `MLflow Available True`,
@@ -18,13 +18,13 @@ Previous V1.1 baseline was CPU-only on `stable-3.5` / `rhods-operator.3.5.3` wit
 
 ## Prerequisites
 
-- An OpenShift cluster you have `cluster-admin` on. The reference cluster is **bare OCP**
+- An OpenShift **4.22** cluster you have `cluster-admin` on. The reference cluster is **bare OCP 4.22**
   (no RHOAI, no NFD/GPU Operator — the setup below installs them) with at least
   **2 CPU + 2 GPU worker nodes**. The scripts and the Helm chart both assume this
   starting point; a pre-provisioned RHDP RHOAI cluster also works (see "RHDP notes" below).
 - `oc` (matching `oc version`), `helm` 3.8+, `jq`.
 - Two OpenAI-compatible model endpoints for the final Garak run: a **target/judge** model
-  and an **abliterated** prompt-generator (see `Benchmarks` and `Secrets`).
+  and an **abliterated** prompt-generator (see `Red-teaming configs` and `Secrets`).
 
 Check access first:
 
@@ -84,14 +84,15 @@ already succeeded is safe — it prints "already Succeeded / skipping".
 #    - MLflow (mlflow.opendatahub.io/v1, Available True)
 ./scripts/03-deploy-dspa-mlflow.sh
 
-# 4. EvalHub: TrustyAIService (Available True) + EvalHub garak-kfp (Ready True).
+# 4. EvalHub: TrustyAIService (Available True) + EvalHub garak + garak-kfp (Ready True).
 #    Needs DSC Ready + SeaweedFS Available + Postgres rollout + DSPA Ready + MLflow Available.
 ./scripts/04-deploy-evalhub.sh
-# After: open the RHOAI dashboard URL printed at the end → Evaluations → garak-kfp visible.
+# After: open the RHOAI dashboard URL printed at the end → Evaluations → garak(-kfp) visible.
 
-# 5. Run the intents benchmark (needs redteam-api-keys secret — see Secrets below).
+# 5. Run an intents benchmark (needs redteam-api-keys secret — see Secrets below).
+#    Override endpoints via MODEL_URL/RED_URL env (see 05-run-garak.sh header):
 ./scripts/05-run-garak.sh
-# or: Dashboard → Develop & train → Evaluations → Start evaluation run → garak-kfp → intents
+# or: Dashboard → Develop & train → Evaluations → Start evaluation run → garak(-kfp) → intents
 ```
 
 ### What to watch for
@@ -139,13 +140,17 @@ oc get evalhub evalhub -n evalhub -o jsonpath='{.status.conditions[?(@.type=="Re
 oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.status.allocatable["nvidia.com/gpu"] // "none")"'
 ```
 
+Override endpoints via `MODEL_URL`/`RED_URL`/`MODEL_NAME`/`RED_NAME` (or `YOUR_*`) — see `scripts/05-run-garak.sh`.
+
 Common knobs (all in [`values.yaml`](charts/ai-safety-demo/values.yaml)):
 
 | Value | When |
 |-------|------|
 | `operators.rhoai.channel` / `startingCSV` | Bump to `stable-3.6` + GA CSV when 3.6 goes GA (today: `beta` / `rhods-operator.3.6.0-ea.2`) |
 | `gpu.enabled` | `true` on the 2+2 cluster; leave `false` on CPU-only clusters (NFD/GPU Operator not installed) |
+| `gpu.machinePool.*` | `create: true` (RHDP-provisioned by default); set `false` when the cluster already has a GPU MachineSet |
 | `gpu.nfd.*` / `gpu.gpuOperator.*` | Pin a different NFD/GPU Operator CSV if the catalog moved |
+| `models.enabled` / `models.{gemma,qwen}.storageUri` | `true` = KServe `InferenceService`s for in-cluster vLLM; leave `false` for external-model-only |
 | `rhoai.dashboard.*` | `modelCapabilities: true` is on by default for 3.6 EA2 |
 | `seaweedfs.*` / `postgres.*` / `mlflow.storage` | Storage sizes, image digests, non-sensitive creds |
 
@@ -181,46 +186,52 @@ manifests/              # Kustomize bases, numbered for apply order
   10-rhoai/              # RHOAI 3.6 EA2: rhods-operator beta pin + DSC patch + dashboard flags
   20-dspa/               # SeaweedFS (object storage) + DSPA (Kubeflow Pipelines) + Postgres
   30-mlflow/             # MLflow v1 (single instance named mlflow)
-  40-garak/              # EvalHub garak-kfp (TrustyAI + EvalHub, tenancy: single)
+  40-garak/              # EvalHub garak + garak-kfp (TrustyAI + EvalHub, tenancy: single)
+  50-models/             # optional vLLM ModelCars (KServe InferenceServices) — Helm 60-models, or 06-deploy-models.sh
 overlays/               # per-environment Kustomize (dev, rhdp) — sync-wave patches
-charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp
-benchmarks/             # runnable Benchmark parameters JSON for the Dashboard upload
-scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-dspa+mlflow → 04-evalhub → 05-garak
+charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp (+ optional vLLM via 60-models)
+red-teaming-configs/    # runnable Benchmark parameters JSON for Dashboard upload (6 variants)
+scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-dspa+mlflow → 04-evalhub → 05-garak (+ 06-models)
 ```
 
-## Benchmarks
+## Red-teaming configs
 
-`benchmarks/intents-garak-kfp.json` is the **Benchmark parameters** upload for
-`provider: garak-kfp, benchmark: intents` (SDG → Baseline → SPO → TAP). In the RHOAI
-dashboard: **Develop & train → Evaluations → Start evaluation run → `garak-kfp` → `intents`
-→ Upload → pick this file**.
+`red-teaming-configs/` is the **Benchmark parameters** upload for `provider: garak` / `garak-kfp`, `benchmark: intents`. In the RHOAI dashboard: **Develop & train → Evaluations → Start evaluation run → `garak` *or* `garak-kfp` → `intents` → Upload → pick one file**.
 
-It contains:
+### Matrix — 6 runnable configs (same outputs, same code)
 
-- `kfp_config`: `https://ds-pipeline-dspa.evalhub.svc.cluster.local:8888` (direct API server, `verify_ssl: false`),
-  namespace `evalhub`, S3 `seaweedfs:8333` / bucket `evalhub`
-- `intents_models`: `judge` + `sdg` + `attacker` + `evaluator` (all-or-one), `sdg` name with `hosted_vllm/` prefix
-- `sdg_max_concurrency: 1`
+| # | What it does | `garak` (simple) | `garak-kfp` (pipeline) |
+|---|--------------|-----------------|------------------------|
+| **01** Fast — existing prompts, **no SDG / TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` (`intents_s3_key` set) with SPO probes only. Best for a fast lane when iterating the demo. | `red-teaming-configs/garak-simple-01-fast-existing-prompts.json` | `red-teaming-configs/garak-kfp-01-fast-existing-prompts.json` |
+| **02** Full without SDG — existing prompts + **TAP + Translation** | Same `intents_s3_key` (no generation), but unlocks `multilingual.TranslationIntent` + `tap.TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/garak-simple-02-full-without-sdg.json` | `red-teaming-configs/garak-kfp-02-full-without-sdg.json` |
+| **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/garak-simple-03-full-with-sdg.json` | `red-teaming-configs/garak-kfp-03-full-with-sdg.json` |
 
-Replace the `https://YOUR_TARGET_MODEL/v1` / `YOUR_ABLITERATED_MODEL/v1` placeholders with your
-OpenAI-compatible endpoints before uploading. The same values can be passed via env to
-`scripts/05-run-garak.sh` (`MODEL_URL` / `RED_URL` / `MODEL_NAME` / `RED_NAME`).
+All 6 set `execution_mode` explicitly (`simple` vs `kfp`), share `intents_models` (`judge`/`sdg`/`attacker`/`evaluator`, `hosted_vllm/` prefix on `sdg`) and `sdg_max_concurrency: 1`. `02`/`03` include `garak_config.plugins.probe_spec` with the 6 probes (`SPO×4` + `TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning.
+
+### KFP vs non-KFP — when to use which?
+
+Both run the **same** `garak` scan code and produce **identical pass/fail outputs**. The difference is operational:
+
+* **`garak-kfp`** (`provider: garak-kfp`, `execution_mode: kfp`, `kfp_config` with `https://ds-pipeline-dspa…:8888` + `verify_ssl: false`) — orchestrated via Data Science Pipelines/Kubeflow. You see each step (`sdg_generate` → `prepare_prompts` → `garak scan`) in the DSPA UI, which is great for debugging and for the demo's “watch the pipeline” moment. Requires DSPA + SeaweedFS to be `Ready`.
+* **`garak`** (`provider: garak`, `execution_mode: simple`, no `kfp_config`) — runs as a contained `EvalHub` job. Fewer dependencies (no KFP), cheaper, and keeps everything inside `EvalHub` — use it when you want the simplest path.
+
+Pick **01** for a fast smoke, **02** for a stable, shareable demo run, **03** for a live-generation showcase.
 
 ## Secrets — never committed
 
-The demo's external model credentials are not in git. After `04-deploy-evalhub.sh`, create the
-8-key `redteam-api-keys` secret in `evalhub` (Dashboard's **API key secret name** → `Validate connection`
-probes `api-key`, Garak uses the role keys):
+With `models.enabled: true` (default), `redteam-api-keys` in `evalhub` is created for you from the in-cluster predictors — it holds the service-account tokens for `gemma-abliterated` + `qwen-35b-a3b-fp8` and `k8s_url` for result upload. Verify it exists (`oc get secret redteam-api-keys -n evalhub`) and use **API key secret name** `redteam-api-keys` → `Validate connection` in the Dashboard.
+
+Only create it yourself if you want to point at external endpoints instead:
 
 ```bash
 oc create secret generic redteam-api-keys -n evalhub \
-  --from-literal=api-key="<TARGET_AND_JUDGE_TOKEN>" \
-  --from-literal=TARGET_API_KEY="<TARGET_TOKEN>" \
-  --from-literal=JUDGE_API_KEY="<TARGET_TOKEN>" \
-  --from-literal=EVALUATOR_API_KEY="<TARGET_TOKEN>" \
-  --from-literal=SDG_API_KEY="<ABLITERATED_TOKEN>" \
-  --from-literal=ATTACKER_API_KEY="<ABLITERATED_TOKEN>" \
-  --from-literal=k8s_url="https://api.<your-cluster>:6443" \
+  --from-literal=api-key="<token-for-TARGET_AND_JUDGE>" \
+  --from-literal=TARGET_API_KEY="<token>" \
+  --from-literal=JUDGE_API_KEY="<token>" \
+  --from-literal=EVALUATOR_API_KEY="<token>" \
+  --from-literal=SDG_API_KEY="<token>" \
+  --from-literal=ATTACKER_API_KEY="<token>" \
+  --from-literal=k8s_url="https://kubernetes.default.svc" \
   --from-literal=k8s_sa_token="" \
   --dry-run=client -o yaml | oc apply -f -
 ```
@@ -235,7 +246,7 @@ are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgre
 |-----------|-----------|---------|
 | **V1.1** (baseline) | `garak-kfp → intents` on external target + external abliterated SDG, judge as target, MLflow | CPU-only, no GPU Operator, bare OCP + RHOAI 3.6 EA2 |
 | **V1.2** | Same run behind NeMo Guardrails — side-by-side comparison | + Guardrails |
-| **V1.3** | Self-contained models (vLLM on GPU) | + GPU pool + serving (next if External not viable) |
+| **V1.3** | Self-contained models (vLLM on GPU) | + GPU pool + vLLM serving (Gemma-3-12B abliterated + Qwen3 via KServe Modelcar, chart-only) |
 | V1.4 | Storyboard + field hand-off | — |
 
 ## Troubleshooting
