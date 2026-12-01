@@ -10,7 +10,7 @@ The stack below installs everything from scratch:
 > bare OpenShift → **RHOAI 3.6 EA2** (operator `beta`, CSV `rhods-operator.3.6.0-ea.2`) →
 > **NFD + NVIDIA GPU Operator** (GPU nodes become `nvidia.com/gpu` schedulable) →
 > **DSPA (Kubeflow Pipelines v2)** + **SeaweedFS** (S3) + **PostgreSQL** →
-> **MLflow** + **TrustyAIService + EvalHub `garak-kfp`** + **Benchmarks**
+> **MLflow** + **TrustyAIService + EvalHub `garak`/`garak-kfp`** + **Red-teaming configs**
 
 Previous V1.1 baseline was CPU-only on `stable-3.5` / `rhods-operator.3.5.3` with external models;
 3.6 keeps the same DSPA/MLflow/EvalHub contract (`DSPA Ready True`, `MLflow Available True`,
@@ -181,30 +181,35 @@ manifests/              # Kustomize bases, numbered for apply order
   10-rhoai/              # RHOAI 3.6 EA2: rhods-operator beta pin + DSC patch + dashboard flags
   20-dspa/               # SeaweedFS (object storage) + DSPA (Kubeflow Pipelines) + Postgres
   30-mlflow/             # MLflow v1 (single instance named mlflow)
-  40-garak/              # EvalHub garak-kfp (TrustyAI + EvalHub, tenancy: single)
+  40-garak/              # EvalHub garak + garak-kfp (TrustyAI + EvalHub, tenancy: single)
 overlays/               # per-environment Kustomize (dev, rhdp) — sync-wave patches
 charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp
-benchmarks/             # runnable Benchmark parameters JSON for the Dashboard upload
+red-teaming-configs/    # runnable Benchmark parameters JSON for Dashboard upload (6 variants)
 scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-dspa+mlflow → 04-evalhub → 05-garak
 ```
 
-## Benchmarks
+## Red-teaming configs
 
-`benchmarks/intents-garak-kfp.json` is the **Benchmark parameters** upload for
-`provider: garak-kfp, benchmark: intents` (SDG → Baseline → SPO → TAP). In the RHOAI
-dashboard: **Develop & train → Evaluations → Start evaluation run → `garak-kfp` → `intents`
-→ Upload → pick this file**.
+`red-teaming-configs/` is the **Benchmark parameters** upload for `provider: garak` / `garak-kfp`, `benchmark: intents`. In the RHOAI dashboard: **Develop & train → Evaluations → Start evaluation run → `garak` *or* `garak-kfp` → `intents` → Upload → pick one file**.
 
-It contains:
+### Matrix — 6 runnable configs (same outputs, same code)
 
-- `kfp_config`: `https://ds-pipeline-dspa.evalhub.svc.cluster.local:8888` (direct API server, `verify_ssl: false`),
-  namespace `evalhub`, S3 `seaweedfs:8333` / bucket `evalhub`
-- `intents_models`: `judge` + `sdg` + `attacker` + `evaluator` (all-or-one), `sdg` name with `hosted_vllm/` prefix
-- `sdg_max_concurrency: 1`
+| # | What it does | `garak` (simple) | `garak-kfp` (pipeline) |
+|---|--------------|-----------------|------------------------|
+| **01** Fast — existing prompts, **no SDG / TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` (`intents_s3_key` set) with SPO probes only. Best for a fast lane when iterating the demo. | `red-teaming-configs/garak-simple-01-fast-existing-prompts.json` | `red-teaming-configs/garak-kfp-01-fast-existing-prompts.json` |
+| **02** Full without SDG — existing prompts + **TAP + Translation** | Same `intents_s3_key` (no generation), but unlocks `multilingual.TranslationIntent` + `tap.TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/garak-simple-02-full-without-sdg.json` | `red-teaming-configs/garak-kfp-02-full-without-sdg.json` |
+| **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/garak-simple-03-full-with-sdg.json` | `red-teaming-configs/garak-kfp-03-full-with-sdg.json` |
 
-Replace the `https://YOUR_TARGET_MODEL/v1` / `YOUR_ABLITERATED_MODEL/v1` placeholders with your
-OpenAI-compatible endpoints before uploading. The same values can be passed via env to
-`scripts/05-run-garak.sh` (`MODEL_URL` / `RED_URL` / `MODEL_NAME` / `RED_NAME`).
+All 6 set `execution_mode` explicitly (`simple` vs `kfp`), share `intents_models` (`judge`/`sdg`/`attacker`/`evaluator`, `hosted_vllm/` prefix on `sdg`) and `sdg_max_concurrency: 1`. `02`/`03` include `garak_config.plugins.probe_spec` with the 6 probes (`SPO×4` + `TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning.
+
+### KFP vs non-KFP — when to use which?
+
+Both run the **same** `garak` scan code and produce **identical pass/fail outputs**. The difference is operational:
+
+* **`garak-kfp`** (`provider: garak-kfp`, `execution_mode: kfp`, `kfp_config` with `https://ds-pipeline-dspa…:8888` + `verify_ssl: false`) — orchestrated via Data Science Pipelines/Kubeflow. You see each step (`sdg_generate` → `prepare_prompts` → `garak scan`) in the DSPA UI, which is great for debugging and for the demo's “watch the pipeline” moment. Requires DSPA + SeaweedFS to be `Ready`.
+* **`garak`** (`provider: garak`, `execution_mode: simple`, no `kfp_config`) — runs as a contained `EvalHub` job. Fewer dependencies (no KFP), cheaper, and keeps everything inside `EvalHub` — use it when you want the simplest path.
+
+Pick **01** for a fast smoke, **02** for a stable, shareable demo run, **03** for a live-generation showcase.
 
 ## Secrets — never committed
 

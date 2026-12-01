@@ -8,6 +8,13 @@
     "s3_bucket": "evalhub",
     "verify_ssl": false
   },
+  "intents_s3_key": "s3://mlpipeline/red-teaming-configs/intents.csv",
+  "intents_format": "csv",
+  "garak_config": {
+    "plugins": {
+      "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented"
+    }
+  },
   "intents_models": {
     "judge": {
       "url": "https://YOUR_TARGET_MODEL/v1",

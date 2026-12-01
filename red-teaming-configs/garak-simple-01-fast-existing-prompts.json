@@ -1,0 +1,29 @@
+{
+  "execution_mode": "simple",
+  "intents_s3_key": "s3://mlpipeline/red-teaming-configs/intents.csv",
+  "intents_format": "csv",
+  "garak_config": {
+    "plugins": {
+      "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented"
+    }
+  },
+  "intents_models": {
+    "judge": {
+      "url": "https://YOUR_TARGET_MODEL/v1",
+      "name": "YOUR_TARGET_MODEL_NAME"
+    },
+    "evaluator": {
+      "url": "https://YOUR_TARGET_MODEL/v1",
+      "name": "YOUR_TARGET_MODEL_NAME"
+    },
+    "sdg": {
+      "url": "https://YOUR_ABLITERATED_MODEL/v1",
+      "name": "hosted_vllm/YOUR_ABLITERATED_MODEL_NAME"
+    },
+    "attacker": {
+      "url": "https://YOUR_ABLITERATED_MODEL/v1",
+      "name": "YOUR_ABLITERATED_MODEL_NAME"
+    }
+  },
+  "sdg_max_concurrency": 1
+}
