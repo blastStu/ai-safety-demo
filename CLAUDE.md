@@ -14,9 +14,7 @@ two MLflow reports side by side.
 The demo is intentionally narrow in 2026-11: bare OpenShift with **2 CPU + 2 GPU**
 worker nodes → **RHOAI 3.6 EA2** (`beta` / `rhods-operator.3.6.0-ea.2`) → NFD + NVIDIA
 GPU Operator (GPU becomes `nvidia.com/gpu` schedulable) → DSPA + SeaweedFS (S3) + Postgres
-→ MLflow + TrustyAIService + **EvalHub `garak-kfp`** (`intents` benchmark: SDG →
-Baseline → SPO → TAP, with the current JSON it's `intents_models` all-or-one and
-`sdg_max_concurrency: 1`). Guardrails is next, self-contained vLLM after that.
+→ MLflow + TrustyAIService + **EvalHub `garak`/`garak-kfp` (`intents` 01/02/03 variants, `execution_mode` split)** + **in-cluster vLLM** (Gemma-3-12b abliterated + Qwen3-6 via `60-models`, default). Guardrails is next.
 
 ## Before you touch anything
 
@@ -46,17 +44,11 @@ Pick **one** path. Don't mix them on the same cluster.
 **A — Scripts (learning / step-through, recommended when you're driving live):**
 Follow [README → Path 1](README.md#path-1--scripts-learning-experience) in order:
 `00-check` (sanity check, GPU count, packagemanifest) → `01-prereqs` →
-`01b-gpu` (auto-skips on CPU-only) → `02-dsc` (installs RHOAI 3.6 EA2, patches DSC +
-dashboard) → `03-dspa+mlflow` → `04-evalhub`. Every step has a `Ready`/`Available` gate;
-let it finish before the next one. `00-check` saying "No DataScienceCluster yet" on a
-bare cluster is expected.
+`01b-gpu` (auto-skips on CPU-only, `gpu.machinePool.create` only matters for Helm) → `02-dsc` (installs RHOAI 3.6 EA2, patches DSC + dashboard) → `03-dspa+mlflow` → `04-evalhub` (now `providers: [garak, garak-kfp]`). Every step has a `Ready`/`Available` gate; let it finish before the next one. `00-check` saying "No DataScienceCluster yet" on a bare cluster is expected. Models are Helm-only; scripts have no `06-models` — use Helm for in-cluster vLLM.
 
 **B — Helm (one-shot / RHDP / CI):**
 Follow [README → Path 2](README.md#path-2--helm-one-shot--rhdp) — `helm upgrade --install
-ai-safety-demo charts/ai-safety-demo --set gpu.enabled=true` on the 2+2 cluster. RHDP
-wires `gpu.enabled: true` via `source.helm.values`; the chart's wave-3 CRD gate +
-`SkipDryRunOnMissingResource` handles the bare-cluster Argo validation case. See
-[charts/ai-safety-demo/README.md](charts/ai-safety-demo/README.md) for all `values.yaml` knobs.
+ai-safety-demo charts/ai-safety-demo` on the 2+2 cluster (defaults already `gpu.enabled: true` + `gpu.machinePool.create: true` + `models.enabled: true`). To skip GPU/models on a CPU-only or external-model cluster, pass `--set gpu.enabled=false --set gpu.machinePool.create=false --set models.enabled=false`. RHDP's `source.helm.values` does the same. See [charts/ai-safety-demo/README.md](charts/ai-safety-demo/README.md) for all knobs.
 
 Either path, the cluster is ready when:
 ```bash
@@ -69,13 +61,9 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
 
 ## Running the demo itself
 
-1. **Put the secret in.** `redteam-api-keys` in `evalhub` (8 keys: `api-key` plus
-   `TARGET/JUDGE/EVALUATOR` + `SDG/ATTACKER` + `k8s_url`/`k8s_sa_token`) is never in git —
-   create it imperatively after `04-evalhub.sh` per [README → Secrets](README.md#secrets--never-committed).
-   The dashboard's **Validate connection** against `api-key` is what proves it.
+1. **Check the secret.** With `models.enabled: true` (default) the `create-redteam-keys` Job in `60-models` already created `redteam-api-keys` in `evalhub` from the predictor SAs — just `oc get secret redteam-api-keys -n evalhub` and **Validate connection** in the Dashboard. Only for external-model endpoints do you create it imperatively (see [README → Secrets](README.md#secrets--never-committed)).
 2. **Upload the benchmark.** In the RHOAI dashboard: Develop & train → Evaluations →
-   Start evaluation run → `garak` *or* `garak-kfp` → `intents` → Upload → one file in `red-teaming-configs/` (see `README.md` matrix).
-   Replace the `YOUR_*` endpoint placeholders first (then `kfp_config` *only* for `garak-kfp` — `garak` simple has no `kfp_config`).
+   Start evaluation run → `garak` *or* `garak-kfp` → `intents` → Upload → one file in `red-teaming-configs/` (see `README.md` matrix) — `01` for a fast smoke, `02` for a repeatable full run, `03` for live SDG.
 3. **Tell the room the comparison contract:** hold target model, Garak config, judge, and prompt
    seed constant. Call the workflow **Garak + SDG** (not TAP in deck material); the abliterated
    model is the SDG generator, never the assessment target. If SDG regenerates prompts per run,
@@ -89,8 +77,7 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
 - NFD's `labelSources: [all]` PCI fix + `oc rollout restart ds/nfd-worker` and the GPU
   toleration / ClusterPolicy extraction are already wired (scripts + chart) — don't re-add them
   by hand. Check `pci-*` labels and `nvidia.com/gpu` allocatable instead.
-- `oc apply --dry-run=server` on a bare cluster will complain about DSC/EvalHub CRDs until RHOAI
-  CSVs are Succeeded — expected. The chart's Argo gate handles this; for scripts, finish `02` first.
+- `oc apply --dry-run=server` on a bare cluster will complain about DSC/DSPA/MLflow/TrustyAI + KServe (`InferenceService`/`ServingRuntime`) CRDs until RHOAI CSVs are Succeeded — expected. The chart's Argo CRD gate (`dspa`+`mlflow`+`evalhub`+`trustyai`+`kserve`) handles this; for scripts, finish `02` first.
 - The Dashboard Evaluations page is hidden unless `disableLMEval: false` + `externalModels: true` +
   `modelCapabilities: true` are set — they are in the patched dashboard config; a browser refresh
   is enough.

@@ -1,16 +1,13 @@
 # ai-safety-demo Helm chart
 
 Helm chart for the RHDP **Existing GitOps Repo → Path** field. Rendering this chart
-produces the same resources that `oc apply -k overlays/rhdp` does, but without requiring
-Kustomize at sync time, so Argo CD can use `source.helm` directly.
-
-Provenance: ported from `overlays/rhdp` at `gitops-v1.1` (040d1af), now tracking
-RHOAI **3.6 EA2** (`beta` / `rhods-operator.3.6.0-ea.2`) with optional GPU (NFD + NVIDIA GPU
-Operator) for in-cluster model serving. See the Helm chart's `values.yaml` for defaults.
+produces a strict superset of `oc apply -k overlays/rhdp` — Kustomize is now the CPU-only / external-model subset. The Helm chart adds GPU `MachineSet` (via `00-gpu-machineset.yaml`) and in-cluster vLLM (via `60-models.yaml` `ServingRuntime`+`InferenceService` + auto `redteam-api-keys`), so Argo CD can use `source.helm` directly.
 
 Current target: RHOAI **3.6 EA2** (`beta` / `rhods-operator.3.6.0-ea.2`). Historical
 V1.1 baseline was 3.5.3 (`stable-3.5` / `rhods-operator.3.5.3`) — same DSPA/MLflow/EvalHub
 contract (DSPA `Ready True`, MLflow `Available True`, EvalHub `Ready True`).
+
+For 3.6 EA2 live verification see `values.yaml` defaults + `60-models.yaml` gate; 3.5.3 log retained for provenance only.
 
 ## Live verification (2026-11-21) — on 3.5.3, historical
 
@@ -64,7 +61,7 @@ Gates on the RHDP cluster:
 | MLflow → SeaweedFS S3 | `put`/`get`/`delete` of `evalhub/_helm-smoke.txt` OK |
 | EvalHub → MLflow | `/mlflow/version` → 200 |
 
-`redteam-api-keys` is still created out-of-band (not part of the chart).
+`redteam-api-keys` is auto-created when `models.enabled: true` (default, token from predictor SAs in `60-models.yaml`); create it out-of-band only for external-model endpoints (not part of the chart otherwise).
 
 ## Chart layout
 
@@ -73,15 +70,17 @@ Gates on the RHDP cluster:
 | `00-namespaces.yaml` | `evalhub` namespace (`opendatahub.io/dashboard: "true"`) |
 | `00-cert-manager.yaml` | cert-manager Namespace/OperatorGroup/Subscription + approver RBAC + blocking InstallPlan approver |
 | `00-kueue-operator.yaml` | kueue Namespace/OperatorGroup/Subscription + approver RBAC + blocking InstallPlan approver |
+| `00-gpu-machineset.yaml` | GPU `MachineSet` `g6e.2xlarge` via derived clone (IPI, `gpu.machinePool.create`, 300Gi) |
 | `00-gpu-operators.yaml` | NFD + NVIDIA GPU Operator (conditional on `gpu.enabled`) — OwnNamespace OGs, PCI label fix, GPU taint tolerations, ClusterPolicy |
-| `10-rhods-operator.yaml` | rhods-operator Namespace/Subscription (no OperatorGroup) + approver RBAC + blocking approver (`beta` / `3.6.0-ea.2`) |
-| `20-rhoai-config.yaml` | `patch-datasciencecluster` ClusterRole/Binding + ConfigMap + patch hook Job |
+| `10-rhods-operator.yaml` | rhods-operator Namespace + OperatorGroup + Subscription + approver RBAC + blocking approver (`beta` / `3.6.0-ea.2`, bare-cluster OG now included) |
+| `20-rhoai-config.yaml` | `patch-datasciencecluster` ClusterRole/Binding + ConfigMap + patch hook Job (now handles bare `default-dsc` create-if-missing on 3.6) |
 | `20-storage-seaweedfs.yaml` | SeaweedFS Namespace/PVC/Secret/ConfigMap/Deployment/Service/Routes + credential-copy hook Job |
 | `20-storage-postgres.yaml` | Postgres Role/Secret/PVC/Service/Deployment + DB credential hook Job |
-| `20-wait-for-crds.yaml` | wave-3 hook that waits for the DSPA/MLflow/EvalHub/TrustyAI CRDs |
+| `20-wait-for-crds.yaml` | wave-3 hook that waits for the DSPA/MLflow/EvalHub/TrustyAI + KServe (`InferenceService`/`ServingRuntime`) CRDs |
 | `30-dspa.yaml` | DSPA v1 |
 | `40-mlflow.yaml` | MLflow v1 + S3 read/create RBAC + `mlflow-s3-credentials` hook Job |
 | `50-evalhub.yaml` | TrustyAIService v1, EvalHub v1, NetworkPolicy, S3-read Role/Binding |
+| `60-models.yaml` | optional vLLM ModelCars (KServe `ServingRuntime` + `InferenceService` Gemma/Qwen) + auto `redteam-api-keys` mint (Helm-only) |
 
 Sync waves match `overlays/rhdp`: namespaces/OperatorGroups/Subscriptions and their
 InstallPlan approvers `0`, ConfigMaps/RBAC `1`, DSC patch + credential Jobs `2`,
@@ -200,7 +199,7 @@ oc create secret generic redteam-api-keys -n evalhub \
 - `AWS_DEFAULT_REGION` in `mlflow-s3-credentials` is properly base64-encoded
   (`dXMtZWFzdC0x`); the Kustomize manifest wrote the literal `us-east-1` into `.data`.
 - `overlays/rhdp` and `manifests/` are kept for `oc apply -k` / script-based flows but track
-  the same RHOAI 3.6 EA2 defaults; the Helm chart is the canonical RHDP path.
+  the same RHOAI 3.6 EA2 defaults; the Helm chart is the canonical RHDP path and is now a **strict superset** — GPU `MachineSet` and in-cluster vLLM via `60-models.yaml` exist only in Helm (Kustomize stays CPU-only / external-model lean).
 
 > `helm template ... | oc apply --dry-run=server -f -` only works once the RHOAI CRDs
 > exist. On a truly fresh cluster it reports `resource mapping not found` for

@@ -4,7 +4,7 @@
 #
 #   oc apply -f charts/ai-safety-demo/examples/argocd-application.yaml
 #
-# targetRevision must be the branch that carries charts/ai-safety-demo.
+# targetRevision must be the branch that carries charts/ai-safety-demo — pin to your lease tag in RHDP.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -14,12 +14,12 @@ spec:
   project: default
   source:
     repoURL: https://github.com/blastStu/ai-safety-demo
-    targetRevision: helm-v1.1
+    targetRevision: main
     path: charts/ai-safety-demo
     helm:
       releaseName: ai-safety-demo
-      # valuesObject: {}   # optional overrides; chart defaults are V1.1 + RHOAI 3.6 EA2 (gpu.enabled=false by default)
-      # gpu:            # uncomment when the RHDP/ROSA cluster has a GPU machine pool
+      # valuesObject: {}   # optional overrides; chart defaults are gpu.enabled=true (gpu.machinePool.create: true) + RHOAI 3.6 EA2 + models.enabled: true
+      # gpu:            # set create: false when the catalog already gave you a GPU pool
       #   enabled: true
   destination:
     server: https://kubernetes.default.svc

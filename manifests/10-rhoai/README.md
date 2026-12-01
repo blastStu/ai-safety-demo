@@ -1,6 +1,6 @@
-# RHOAI — DSC enablement for V1.1
+# RHOAI — DSC enablement (3.6 EA2)
 
-This layer extends the existing `default-dsc` (dashboard + workbenches) to the V1.1 set: `aipipelines` + `trustyai` + `mlflowoperator` (Managed), `kueue` starts Removed.
+This layer extends the existing `default-dsc` to the demo set: `aipipelines` + `kserve` (Headless, `nim/wva/modelsAsService: Removed`) + `trustyai` + `mlflowoperator` (Managed), `kueue` starts Removed.
 
 - `rhods-operator/` is already installed (3.6.0-ea.2, beta channel, Manual) — the Subscription here is the pin, not a new install. For GA switch to `stable-3.6` and bump the CSV.
 - `dsc-patch.yaml` is the minimal merge patch. Apply via `oc patch … --patch-file` or via the Kustomize wrapper.
