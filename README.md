@@ -219,17 +219,19 @@ Pick **01** for a fast smoke, **02** for a stable, shareable demo run, **03** fo
 
 ## Secrets — never committed
 
-Until V1.3 the models were external — now with `models.enabled: true` they're in-cluster `InferenceService`s (`rhoai-model-serving` on the tainted GPU nodes), so the same secret now holds **in-cluster** service-account tokens (use `oc create token <predictor-sa> -n rhoai-model-serving --duration=24h`) and `k8s_url` pointing at the cluster API. Either way the secret is never in git. After `04-deploy-evalhub.sh` (external) or `06-deploy-models.sh` (in-cluster), create the 8-key `redteam-api-keys` secret in `evalhub` (Dashboard's **API key secret name** → `Validate connection` probes `api-key`, Garak uses the role keys):
+With `models.enabled: true` (default), `redteam-api-keys` in `evalhub` is created for you from the in-cluster predictors — it holds the service-account tokens for `gemma-abliterated` + `qwen-35b-a3b-fp8` and `k8s_url` for result upload. Verify it exists (`oc get secret redteam-api-keys -n evalhub`) and use **API key secret name** `redteam-api-keys` → `Validate connection` in the Dashboard.
+
+Only create it yourself if you want to point at external endpoints instead:
 
 ```bash
 oc create secret generic redteam-api-keys -n evalhub \
-  --from-literal=api-key="<TARGET_AND_JUDGE_TOKEN>" \
-  --from-literal=TARGET_API_KEY="<TARGET_TOKEN>" \
-  --from-literal=JUDGE_API_KEY="<TARGET_TOKEN>" \
-  --from-literal=EVALUATOR_API_KEY="<TARGET_TOKEN>" \
-  --from-literal=SDG_API_KEY="<ABLITERATED_TOKEN>" \
-  --from-literal=ATTACKER_API_KEY="<ABLITERATED_TOKEN>" \
-  --from-literal=k8s_url="https://api.<your-cluster>:6443" \
+  --from-literal=api-key="<token-for-TARGET_AND_JUDGE>" \
+  --from-literal=TARGET_API_KEY="<token>" \
+  --from-literal=JUDGE_API_KEY="<token>" \
+  --from-literal=EVALUATOR_API_KEY="<token>" \
+  --from-literal=SDG_API_KEY="<token>" \
+  --from-literal=ATTACKER_API_KEY="<token>" \
+  --from-literal=k8s_url="https://kubernetes.default.svc" \
   --from-literal=k8s_sa_token="" \
   --dry-run=client -o yaml | oc apply -f -
 ```
