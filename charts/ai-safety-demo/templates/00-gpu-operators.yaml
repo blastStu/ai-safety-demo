@@ -266,7 +266,7 @@ spec:
   name: gpu-operator-certified
   source: certified-operators
   sourceNamespace: openshift-marketplace
-  installPlanApproval: Manual
+  installPlanApproval: Automatic
   startingCSV: {{ .Values.gpu.gpuOperator.startingCSV }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
