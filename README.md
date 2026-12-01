@@ -4,7 +4,7 @@ This repo is the **GitOps source** for a Red Hat Demo Platform (RHDP) catalog it
 Same manifests, two ways to deploy: shell scripts (learning / step-through) or a Helm chart
 (RHDP field delivery and `oc apply` production).
 
-**Current target: bare OpenShift with 2 CPU + 2 GPU worker nodes, no OpenShift AI installed.**
+**Current target: bare OpenShift with CPU workers (no OpenShift AI, no GPUs).**
 > **Note:** This demo adds **2 GPU nodes** (`g6e.2xlarge` MachineSet, 300Gi each, tainted `nvidia.com/gpu`) to your cluster. They bill as long as the environment runs.
 
 The stack below installs everything from scratch:
@@ -20,19 +20,15 @@ Previous V1.1 baseline was CPU-only on `stable-3.5` / `rhods-operator.3.5.3` wit
 
 ## Prerequisites
 
-- An OpenShift **4.22** cluster you have `cluster-admin` on. The reference cluster is **bare OCP 4.22**
-  (no RHOAI, no NFD/GPU Operator — the setup below installs them) with at least
-  **2 CPU + 2 GPU worker nodes**. The scripts and the Helm chart both assume this
-  starting point; a pre-provisioned RHDP RHOAI cluster also works (see "RHDP notes" below).
+- An OpenShift **4.22** cluster you have `cluster-admin` on. The reference cluster is **bare OCP 4.22** with CPU workers only (no RHOAI, no NFD/GPU Operator — the setup below installs them, including 2 GPU nodes). The scripts and Helm chart both assume this starting point; a pre-provisioned RHDP RHOAI cluster also works (see "RHDP notes" below).
 - `oc` (matching `oc version`), `helm` 3.8+, `jq`.
-- Two OpenAI-compatible model endpoints for the final Garak run: a **target/judge** model
-  and an **abliterated** prompt-generator (see `Red-teaming configs` and `Secrets`).
+- Two OpenAI-compatible model endpoints for the final Garak run: a **target/judge** model and an **abliterated** prompt-generator — by default these are the in-cluster vLLM `InferenceService`s (`models.enabled: true`), so you don't need external endpoints (see `Red-teaming configs` and `Secrets`).
 
 Check access first:
 
 ```bash
 oc whoami --show-server   # should print the API URL you were given
-oc get nodes -o wide      # expect 4 workers (2 CPU + 2 GPU instance types, e.g. g6.xlarge)
+oc get nodes -o wide      # initially CPU workers; GPU nodes appear after 01b/gpu phase
 ```
 
 ## Pick a path
@@ -162,13 +158,11 @@ RHDP provisions the bare cluster, then points its **Existing GitOps Repo** at:
 
 ```
 repoURL:        https://github.com/blastStu/ai-safety-demo
-targetRevision: <your-branch>     # e.g. helm-v1.1
+targetRevision: <your-branch>     # e.g. main
 path:           charts/ai-safety-demo
-source.helm.values: |
-  gpu:
-    enabled: true          # when the provisioned cluster has a GPU worker pool
-  # bases.rhoai: true       # when RHDP pre-installs RHOAI + cert-manager (chart skips its own)
 ```
+
+GPU and in-cluster model serving are enabled by default for RHDP (no extra values needed).
 
 Argo CD sync waves: namespaces/OperatorGroups/Subscriptions + approvers `0`, ConfigMaps/RBAC `1`,
 DSC patch + credential Jobs `2`, `wait-for-rhoai-crds` gate + workloads/PVCs `3`, DSPA `4`, MLflow `5`,
