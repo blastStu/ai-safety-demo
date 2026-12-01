@@ -5,6 +5,8 @@ Same manifests, two ways to deploy: shell scripts (learning / step-through) or a
 (RHDP field delivery and `oc apply` production).
 
 **Current target: bare OpenShift with 2 CPU + 2 GPU worker nodes, no OpenShift AI installed.**
+> **Note:** This demo adds **2 GPU nodes** (`g6e.2xlarge` MachineSet, 300Gi each, tainted `nvidia.com/gpu`) to your cluster. They bill as long as the environment runs.
+
 The stack below installs everything from scratch:
 
 > bare OpenShift → **RHOAI 3.6 EA2** (operator `beta`, CSV `rhods-operator.3.6.0-ea.2`) →
