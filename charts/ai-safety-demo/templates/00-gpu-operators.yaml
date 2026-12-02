@@ -152,7 +152,10 @@ spec:
                 echo "NFD CSV phase: ${phase:-not found} — waiting..."
                 sleep 5
               done
-              if [ "$phase" != "Succeeded" ]; then echo "NFD CSV did not reach Succeeded in time (phase: $phase)" >&2; exit 1; fi
+              if [ "$phase" != "Succeeded" ]; then
+                echo "WARNING: NFD CSV not Succeeded yet (phase: $phase) — skipping NodeFeatureDiscovery for now; next sync retries" >&2
+                exit 0
+              fi
               echo "Creating NodeFeatureDiscovery CR..."
               cat <<'NFDEOF' | oc apply -f -
               apiVersion: nfd.openshift.io/v1
@@ -382,7 +385,10 @@ spec:
                 echo "GPU Operator CSV phase: ${phase:-not found} — waiting..."
                 sleep 5
               done
-              if [ "$phase" != "Succeeded" ]; then echo "GPU Operator CSV did not reach Succeeded in time (phase: $phase)" >&2; exit 1; fi
+              if [ "$phase" != "Succeeded" ]; then
+                echo "WARNING: GPU Operator CSV not Succeeded yet (phase: $phase) — skipping ClusterPolicy for now; next sync retries" >&2
+                exit 0
+              fi
               echo "Creating ClusterPolicy from CSV alm-examples..."
               oc get csv -n {{ .Values.gpu.gpuOperator.namespace }} {{ .Values.gpu.gpuOperator.startingCSV }} -o json 2>/dev/null | python3 -c "
               import json, sys

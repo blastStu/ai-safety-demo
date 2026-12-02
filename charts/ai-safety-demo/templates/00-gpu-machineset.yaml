@@ -71,7 +71,10 @@ spec:
                   if echo "$ms" | grep -q "worker"; then SRC="$ms"; break; fi
                 done
               fi
-              if [ -z "$SRC" ]; then echo "No worker MachineSet found — is this ROSA HCP?" >&2; exit 1; fi
+              if [ -z "$SRC" ]; then
+                echo "No worker MachineSet found (ROSA HCP uses NodePools) — nothing to clone; skipping" >&2
+                exit 0
+              fi
               echo "Template MachineSet: $SRC"
               REGION=$(oc get machineset "$SRC" -n openshift-machine-api -o jsonpath='{.spec.template.spec.providerSpec.value.placement.region}' 2>/dev/null || echo "")
               AZ=$(oc get machineset "$SRC" -n openshift-machine-api -o jsonpath='{.spec.template.spec.providerSpec.value.placement.availabilityZone}' 2>/dev/null || echo "")

@@ -164,6 +164,15 @@ path:           charts/ai-safety-demo
 
 GPU and in-cluster model serving are enabled by default for RHDP (no extra values needed).
 
+> **If a sync ever fails, Argo will not retry on its own** — RHDP creates the Application
+> without `syncPolicy.retry`, so click **SYNC** once to resume. To make it self-healing, add
+> to the Application:
+> ```yaml
+> syncPolicy:
+>   automated: { prune: false, selfHeal: true }
+>   retry: { limit: 20, backoff: { duration: 30s, factor: 2, maxDuration: 10m } }
+> ```
+
 Argo CD sync waves: namespaces/OperatorGroups/Subscriptions + approvers `0`, ConfigMaps/RBAC `1`,
 DSC patch + credential Jobs `2`, `wait-for-rhoai-crds` gate + workloads/PVCs `3`, DSPA `4`, MLflow `5`,
 EvalHub/TrustyAI `6`. See [chart README → Chart layout](charts/ai-safety-demo/README.md#chart-layout).
