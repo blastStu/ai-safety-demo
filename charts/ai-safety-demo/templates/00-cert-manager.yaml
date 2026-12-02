@@ -100,9 +100,11 @@ spec:
                   echo "Approving $ip in $NS"
                   oc patch installplan "$ip" -n "$NS" --type merge -p '{"spec":{"approved":true}}' || echo "patch failed for $ip, will retry"
                 done
-                installed=$(oc get subscription -n "$NS" -o jsonpath='{range .items[*]}{.status.installedCSV}{" "}{end}' 2>/dev/null || true)
-                if [ -n "$(echo "$installed" | tr -d ' ')" ]; then
-                  echo "Operator installed in $NS: $installed"
+                # Nothing awaiting manual approval → our job here is done. OLM owns the
+                # rest (Automatic approval); its Subscription health reports real problems.
+                if [ -z "$(echo "$pending" | tr -d ' ')" ]; then
+                  installed=$(oc get subscription -n "$NS" -o jsonpath='{range .items[*]}{.status.installedCSV}{" "}{end}' 2>/dev/null || true)
+                  echo "No pending InstallPlans in $NS (installed: ${installed:-none}) — nothing to approve"
                   exit 0
                 fi
                 sleep 5
