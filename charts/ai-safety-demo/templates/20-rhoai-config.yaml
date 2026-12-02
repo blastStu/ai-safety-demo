@@ -83,7 +83,7 @@ metadata:
     # Sync hook (not a plain Job): deleting on success makes value changes re-runnable
     # and avoids Job.spec.template immutability failures on later syncs.
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,HookError
     ai-safety-demo/revision: "2"
 spec:
   template:

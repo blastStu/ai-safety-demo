@@ -55,8 +55,8 @@ already succeeded is safe — it prints "already Succeeded / skipping".
 #    CRDs not yet present on a bare cluster.
 ./scripts/00-check-cluster.sh
 
-# 1. Platform prerequisites: cert-manager + Kueue (derive channel/CSV live, Manual
-#    approval, wait for CSV Succeeded). Skips cleanly when RHDP already installed them.
+# 1. Platform prerequisites: Kueue (derive channel/CSV live, Manual approval, wait for
+#    CSV Succeeded). cert-manager is skipped when one is already installed (RHDP ships it).
 ./scripts/01-apply-prereqs.sh
 
 # 1b. GPU — only if oc get nodes shows GPU instance types (g6/p families).
@@ -178,7 +178,7 @@ Argo Application for a Kustomize deployment. Prefer the Helm path for new RHDP l
 
 ```
 manifests/              # Kustomize bases, numbered for apply order
-  00-prereqs/            # cert-manager, Kueue (channel + CSV pinned)
+  00-prereqs/            # Kueue (channel + CSV pinned); cert-manager only on bare clusters
   10-rhoai/              # RHOAI 3.6 EA2: rhods-operator beta pin + DSC patch + dashboard flags
   20-dspa/               # SeaweedFS (object storage) + DSPA (Kubeflow Pipelines) + Postgres
   30-mlflow/             # MLflow v1 (single instance named mlflow)

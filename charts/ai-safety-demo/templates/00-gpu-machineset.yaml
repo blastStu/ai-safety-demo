@@ -38,7 +38,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.rhoaiConfig | quote }}
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,HookError
 spec:
   template:
     spec:

@@ -83,7 +83,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.approveInstallPlans | quote }}
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,HookError
 spec:
   template:
     spec:
@@ -113,8 +113,11 @@ spec:
                 fi
                 sleep 5
               done
-              echo "Timed out after {{ .Values.operators.approvalTimeoutSeconds }}s waiting for InstallPlan/CSV in $NS" >&2
-              exit 1
+              # Do NOT fail the sync here: a slow/unavailable catalog would otherwise
+              # abort this wave forever and block every later wave (hook-delete-policy
+              # now also cleans failed hooks so the next sync retries).
+              echo "WARNING: timed out after {{ .Values.operators.approvalTimeoutSeconds }}s waiting for InstallPlan/CSV in $NS — continuing; later waves will surface the real error" >&2
+              exit 0
 ---
 apiVersion: batch/v1
 kind: Job
@@ -124,7 +127,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.rhoaiConfig | quote }}
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,HookError
 spec:
   template:
     spec:
@@ -308,7 +311,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.approveInstallPlans | quote }}
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,HookError
 spec:
   template:
     spec:
@@ -338,8 +341,11 @@ spec:
                 fi
                 sleep 5
               done
-              echo "Timed out after {{ .Values.operators.approvalTimeoutSeconds }}s waiting for InstallPlan/CSV in $NS" >&2
-              exit 1
+              # Do NOT fail the sync here: a slow/unavailable catalog would otherwise
+              # abort this wave forever and block every later wave (hook-delete-policy
+              # now also cleans failed hooks so the next sync retries).
+              echo "WARNING: timed out after {{ .Values.operators.approvalTimeoutSeconds }}s waiting for InstallPlan/CSV in $NS — continuing; later waves will surface the real error" >&2
+              exit 0
 ---
 apiVersion: batch/v1
 kind: Job
@@ -349,7 +355,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.rhoaiConfig | quote }}
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded
+    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,HookError
 spec:
   template:
     spec:

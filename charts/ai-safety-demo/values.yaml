@@ -20,7 +20,11 @@ operators:
   # Pre-req operators, installed with Manual InstallPlan approval and approved by hook Jobs.
   # Keep the CSV pins in step with the manifests/ layer if you bump RHOAI.
   certManager:
-    enabled: true
+    # RHDP and every RHOAI-preprovisioned cluster already ship cert-manager
+    # (subscription in the `cert-manager-operator` namespace). Installing a second
+    # copy here fails permanently with InterOperatorGroupOwnerConflict. Enable only
+    # on a truly bare OpenShift cluster that has no cert-manager subscription.
+    enabled: false
     namespace: openshift-cert-manager
     channel: stable-v1
     startingCSV: cert-manager-operator.v1.20.1

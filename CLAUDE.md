@@ -33,7 +33,10 @@ GPU Operator (GPU becomes `nvidia.com/gpu` schedulable) → DSPA + SeaweedFS (S3
   oc get nodes -o wide   # expect 4 workers; GPU ones are g6.xlarge (or similar)
   ```
 - The repo's scripts and Helm chart both install from that starting point. Don't try to
-  pre-install RHOAI, cert-manager, NFD, or the GPU Operator by hand — the setup below does it.
+  pre-install RHOAI, NFD, or the GPU Operator by hand — the setup below does it.
+  **cert-manager is the exception:** RHDP/RHOAI clusters already ship it, and a second
+  copy fails permanently with `InterOperatorGroupOwnerConflict`. The chart defaults
+  `operators.certManager.enabled: false`; enable it only on a genuinely bare cluster.
   RHOAI 3.6 EA docs live under the **3.5 documentation root** (upstream quirk); if you go read
   docs, use the 3.6 EA release notes there. Don't chase a floating `main` of upstream odh-gitops.
 
