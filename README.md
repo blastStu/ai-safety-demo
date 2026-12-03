@@ -152,6 +152,7 @@ Common knobs (all in [`values.yaml`](charts/ai-safety-demo/values.yaml)):
 | `gpu.nfd.*` / `gpu.gpuOperator.*` | Pin a different NFD/GPU Operator CSV if the catalog moved |
 | `models.enabled` / `models.{gemma,qwen}.storageUri` | `true` = KServe `InferenceService`s for in-cluster vLLM; leave `false` for external-model-only |
 | `guardrails.enabled` / `guardrails.target.*` | `true` = NeMo Guardrails in front of the target (see [NeMo Guardrails](#nemo-guardrails-v12)); set `false` to skip it, or change `target.name` to guard a different model |
+| `redteam.intents.bucket` / `key` | Where the chart seeds `files/intents.csv`; the 01/02 configs read `s3://<bucket>/<key>` |
 | `rhoai.dashboard.*` | `modelCapabilities: true` is on by default for 3.6 EA2 |
 | `seaweedfs.*` / `postgres.*` / `mlflow.storage` | Storage sizes, image digests, non-sensitive creds |
 
@@ -231,6 +232,8 @@ For `02` and `03` there is a `*-guarded.json` twin that differs in **exactly one
 
 The `api_key: "dummy"` in `langproviders` is a recognised placeholder: the provider replaces it with `TARGET_API_KEY` from `redteam-api-keys` (the evalhub SA token), which the chart authorizes on the guardrails service.
 
+`red-teaming-configs/intents.csv` is the pre-generated prompt set that `01`/`02` fetch (`s3://evalhub/red-teaming-configs/intents.csv`, 40 prompts across 8 harm categories in the `category,prompt,description` schema). The chart embeds it (`files/intents.csv`) and seeds SeaweedFS with it (`templates/45-redteam-intents.yaml`), so the repeatable runs work on a fresh cluster with no manual upload.
+
 ### KFP vs non-KFP — when to use which?
 
 Both run the **same** `garak` scan code and produce **identical pass/fail outputs**. The difference is operational:
@@ -256,8 +259,9 @@ Why import instead of copy: the profile's content changes between releases (3.6 
 
 Endpoints:
 
-- cluster-internal: `https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1`
-- external: `oc get route nemo-guardrails -n nemo-guardrails` (kube-rbac-proxy enforced)
+- **in-cluster evaluators (garak)**: `http://nemo-guardrails-plain.nemo-guardrails.svc.cluster.local/v1` — a second Service publishes the NeMo app port (8000) over http, because the garak job image cannot verify the OpenShift service-serving certificate on 8443. Cluster-internal only.
+- authenticated: `https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1` — kube-rbac-proxy; the `redteam-api-keys` token (evalhub SA) is authorized.
+- external: `oc get route nemo-guardrails -n nemo-guardrails` (kube-rbac-proxy enforced).
 
 Run the comparison by uploading the matching `*-guarded.json` (see the matrix above) for the protected run and the direct twin for the baseline. Hold target model, probes, judge, and seed constant.
 
