@@ -90,6 +90,43 @@ roleRef:
   name: create-mlflow-s3-credentials
   apiGroup: rbac.authorization.k8s.io
 ---
+# EvalHub probes MLflow at startup and caches the result. If MLflow's service is
+# not answering yet, the probe falls back to v2 endpoints, 404s on server-info,
+# and EvalHub concludes "workspaces disabled" for the life of the pod — after
+# which experiment requests fail with "Workspace context is required".
+# Runs at the MLflow wave so it completes before EvalHub (wave 6) is applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: wait-for-mlflow
+  namespace: {{ .Values.mlflow.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.mlflow | quote }}
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: wait
+          image: {{ .Values.cli.image }}
+          imagePullPolicy: {{ .Values.cli.imagePullPolicy }}
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -e
+              URL=https://mlflow.{{ .Values.mlflow.namespace }}.svc:8443/mlflow/version
+              DEADLINE=$(( $(date +%s) + {{ .Values.mlflow.readyTimeoutSeconds | default 900 }} ))
+              while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+                code=$(curl -sk -o /dev/null -w '%{http_code}' "$URL" 2>/dev/null || true)
+                if [ "$code" = "200" ]; then echo "MLflow is reachable"; exit 0; fi
+                echo "waiting for MLflow at $URL (http=${code:-none}) ..."
+                sleep 5
+              done
+              echo "WARNING: MLflow not reachable yet — EvalHub may cache workspace support as disabled; next sync retries" >&2
+              exit 0
+---
 # Copies the SeaweedFS S3 creds into redhat-ods-applications for MLflow's s3SecretName
 # (4-key shape: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION,
 # MLFLOW_S3_ENDPOINT_URL). Sync hook: re-runnable, and deleted after success.

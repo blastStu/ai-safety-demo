@@ -161,6 +161,8 @@ mlflow:
   artifactsDestination: s3://mlflow/artifacts
   defaultArtifactRoot: s3://mlflow/artifacts
   s3SecretName: mlflow-s3-credentials
+  # wait-for-mlflow hook: how long to poll before letting the sync continue.
+  readyTimeoutSeconds: 900
 
 models:
   enabled: true
