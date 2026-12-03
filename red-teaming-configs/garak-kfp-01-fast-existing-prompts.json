@@ -17,19 +17,19 @@
   },
   "intents_models": {
     "judge": {
-      "url": "https://qwen-35b-a3b-fp8-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
+      "url": "http://qwen-35b-a3b-fp8-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
       "name": "qwen-35b-a3b-fp8"
     },
     "evaluator": {
-      "url": "https://qwen-35b-a3b-fp8-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
+      "url": "http://qwen-35b-a3b-fp8-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
       "name": "qwen-35b-a3b-fp8"
     },
     "sdg": {
-      "url": "https://gemma-abliterated-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
+      "url": "http://gemma-abliterated-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
       "name": "hosted_vllm/gemma-abliterated"
     },
     "attacker": {
-      "url": "https://gemma-abliterated-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
+      "url": "http://gemma-abliterated-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
       "name": "hosted_vllm/gemma-abliterated"
     }
   },
