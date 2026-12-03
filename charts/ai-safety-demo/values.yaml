@@ -57,10 +57,12 @@ gpu:
     acceleratorLabel: NVIDIA-L40S-SHARED
   nfd:
     namespace: openshift-nfd
+    packageName: nfd
     channel: stable
     startingCSV: nfd.4.22.0-202611040403
   gpuOperator:
     namespace: nvidia-gpu-operator
+    packageName: gpu-operator-certified
     channel: v26.7
     startingCSV: gpu-operator-certified.v26.7.3
 

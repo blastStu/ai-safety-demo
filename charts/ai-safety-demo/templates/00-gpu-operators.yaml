@@ -154,7 +154,11 @@ spec:
               echo "Waiting for NFD CSV to be Succeeded..."
               DEADLINE=$(( $(date +%s) + {{ .Values.operators.approvalTimeoutSeconds }} ))
               while [ "$(date +%s)" -lt "$DEADLINE" ]; do
-                phase=$(oc get csv -n {{ .Values.gpu.nfd.namespace }} {{ .Values.gpu.nfd.startingCSV }} -o jsonpath='{.status.phase}' 2>/dev/null || echo "")
+                # Resolve by package name, not the pinned version: OLM upgrades
+                # the CSV out from under startingCSV and an exact lookup then
+                # spins until the deadline while NFD is in fact healthy.
+                phase=$(oc get csv -n {{ .Values.gpu.nfd.namespace }} -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.phase}{"\n"}{end}' 2>/dev/null \
+                  | awk -v p="{{ .Values.gpu.nfd.packageName }}." 'index($1,p)==1{if($2=="Succeeded"){print "Succeeded"; exit} f=$2} END{if(f)print f}')
                 if [ "$phase" = "Succeeded" ]; then echo "NFD CSV Succeeded"; break; fi
                 echo "NFD CSV phase: ${phase:-not found} — waiting..."
                 sleep 5
@@ -394,7 +398,9 @@ spec:
               echo "Waiting for GPU Operator CSV to be Succeeded..."
               DEADLINE=$(( $(date +%s) + {{ .Values.operators.approvalTimeoutSeconds }} ))
               while [ "$(date +%s)" -lt "$DEADLINE" ]; do
-                phase=$(oc get csv -n {{ .Values.gpu.gpuOperator.namespace }} {{ .Values.gpu.gpuOperator.startingCSV }} -o jsonpath='{.status.phase}' 2>/dev/null || echo "")
+                # Resolve by package name, not the pinned version (see configure-nfd).
+                phase=$(oc get csv -n {{ .Values.gpu.gpuOperator.namespace }} -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.phase}{"\n"}{end}' 2>/dev/null \
+                  | awk -v p="{{ .Values.gpu.gpuOperator.packageName }}." 'index($1,p)==1{if($2=="Succeeded"){print "Succeeded"; exit} f=$2} END{if(f)print f}')
                 if [ "$phase" = "Succeeded" ]; then echo "GPU Operator CSV Succeeded"; break; fi
                 echo "GPU Operator CSV phase: ${phase:-not found} — waiting..."
                 sleep 5
@@ -404,7 +410,10 @@ spec:
                 exit 0
               fi
               echo "Creating ClusterPolicy from CSV alm-examples..."
-              oc get csv -n {{ .Values.gpu.gpuOperator.namespace }} {{ .Values.gpu.gpuOperator.startingCSV }} -o json 2>/dev/null | python3 -c "
+              CSV=$(oc get csv -n {{ .Values.gpu.gpuOperator.namespace }} -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
+                | grep -m1 '^{{ .Values.gpu.gpuOperator.packageName }}\.' || true)
+              if [ -n "$CSV" ]; then
+                oc get csv -n {{ .Values.gpu.gpuOperator.namespace }} "$CSV" -o json 2>/dev/null | python3 -c "
               import json, sys
               data=json.load(sys.stdin)
               ex=data['metadata']['annotations'].get('alm-examples','[]')
@@ -415,6 +424,9 @@ spec:
                   print(j.dumps(o))
                   break
               " | oc apply -f - || echo "ClusterPolicy extraction skipped (CSV annotation not yet available, will reconcile)"
+              else
+                echo "WARNING: GPU Operator CSV not found — skipping ClusterPolicy; next sync retries" >&2
+              fi
               echo "Patching gpu-operator deployment to tolerate GPU taint..."
               oc patch deployment gpu-operator -n {{ .Values.gpu.gpuOperator.namespace }} --type=json \
                 -p='[{"op":"add","path":"/spec/template/spec/tolerations","value":[]}]' 2>/dev/null || true
