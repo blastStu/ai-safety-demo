@@ -1,0 +1,105 @@
+{{- /*
+V1.2 — NeMo Guardrails proxied endpoint.
+
+Design (validated on 3.6 EA2):
+  * The shipped default profile is mounted untouched as its own nemoConfig
+    ("guardrails-all") — we never vendor its content, so EA2/GA differences
+    (HF ids vs bundled model paths, label casing) follow the operator.
+  * A tiny chart-owned config ("guardrails-chat") adds only the main model and
+    `import_paths` to the mounted profile. NeMo merges the imported YAML/colang
+    and loads its actions.py, so no copy hook is needed.
+  * The server default is the proxied config, so /v1/chat/completions fronts
+    the assessment target; /v1/checks can still select guardrails-all.
+  * Auth stays on; the kube-rbac-proxy SAR is `get` on core `services` in this
+    namespace (the operator writes `resourceName:`, which kube-rbac-proxy
+    ignores, so the grant must be unscoped). EvalHub's existing
+    redteam-api-keys token (the evalhub default SA) authorizes it.
+
+Gate: guardrails.enabled.
+*/ -}}
+{{- if .Values.guardrails.enabled }}
+{{- $g := .Values.guardrails }}
+{{- $targetNs := $g.target.namespace | default .Values.models.namespace }}
+{{- $callerNs := .Values.evalhub.namespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $g.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.namespaces | default "0" | quote }}
+---
+# Chart-owned config: main model + import of the operator-shipped profile.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nemoguardrails-chat-config
+  namespace: {{ $g.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | default "1" | quote }}
+data:
+  config.yaml: |
+    models:
+      - type: main
+        engine: openai
+        # The in-cluster predictor is unauthenticated over http, but the
+        # openai engine still refuses to load without this variable set.
+        api_key_env_var: OPENAI_API_KEY
+        parameters:
+          base_url: "http://{{ $g.target.name }}-predictor.{{ $targetNs }}.svc.cluster.local:{{ $g.target.port | default 8080 }}/v1"
+          model_name: "{{ $g.target.name }}"
+    import_paths:
+      - /app/config/{{ $g.profileName }}
+---
+# EvalHub (and anything calling through garak) authenticates to the guardrails
+# service with its own SA token.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nemo-guardrails-caller
+  namespace: {{ $g.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | default "1" | quote }}
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nemo-guardrails-caller
+  namespace: {{ $g.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | default "1" | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: {{ $callerNs }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: nemo-guardrails-caller
+---
+apiVersion: trustyai.opendatahub.io/v1alpha1
+kind: NemoGuardrails
+metadata:
+  name: nemo-guardrails
+  namespace: {{ $g.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.guardrails | default .Values.syncWaves.evalhub | quote }}
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+    security.opendatahub.io/enable-auth: "true"
+spec:
+  exposeRoute: {{ $g.exposeRoute }}
+  nemoConfigs:
+    - name: {{ $g.chatConfigName }}
+      configMaps:
+        - nemoguardrails-chat-config
+      default: true
+    - name: {{ $g.profileName }}
+      configMaps:
+        - {{ $g.defaultProfileConfigMap }}
+  env:
+    - name: OPENAI_API_KEY
+      value: {{ $g.upstreamApiKey | quote }}
+{{- end }}

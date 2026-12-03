@@ -170,6 +170,24 @@ models:
   qwen:
     storageUri: oci://registry.redhat.io/rhai/modelcar-redhatai-qwen3-6-35b-a3b-fp8:3.0
 
+# V1.2 — NeMo Guardrails in front of the assessment target.
+# The shipped profile is reused via import_paths, never vendored; see
+# templates/55-guardrails.yaml for the design notes.
+guardrails:
+  enabled: true
+  namespace: nemo-guardrails
+  target:
+    # Must match the model the unprotected garak run uses.
+    name: qwen-35b-a3b-fp8
+    namespace: ""          # defaults to models.namespace
+    port: 8080
+  defaultProfileConfigMap: trustyai-service-operator-nemo-guardrails-default-all
+  profileName: guardrails-all
+  chatConfigName: guardrails-chat
+  exposeRoute: true
+  # In-cluster predictor is unauthenticated; the openai engine just needs a value.
+  upstreamApiKey: unused-in-cluster
+
 # Argo CD sync waves — extended from overlays/rhdp to include GPU operators.
 syncWaves:
   namespaces: "0"
@@ -193,6 +211,8 @@ syncWaves:
   modelsNamespace: "2"
   modelsRuntimes: "3"
   models: "4"
+  # NeMo Guardrails CR — after the operator/CRD (wave 3) and its config/RBAC.
+  guardrails: "6"
 
 crds:
   # How long the wait-for-CRDs hook polls before failing the sync (seconds).
