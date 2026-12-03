@@ -100,11 +100,18 @@ spec:
                   echo "Approving $ip in $NS"
                   oc patch installplan "$ip" -n "$NS" --type merge -p '{"spec":{"approved":true}}' || echo "patch failed for $ip, will retry"
                 done
-                # Nothing awaiting manual approval → our job here is done. OLM owns the
-                # rest (Automatic approval); its Subscription health reports real problems.
-                if [ -z "$(echo "$pending" | tr -d ' ')" ]; then
-                  installed=$(oc get subscription -n "$NS" -o jsonpath='{range .items[*]}{.status.installedCSV}{" "}{end}' 2>/dev/null || true)
-                  echo "No pending InstallPlans in $NS (installed: ${installed:-none}) — nothing to approve"
+                # Done when every Subscription in this namespace has an installed CSV.
+                # (Do NOT exit merely because nothing is pending yet — OLM creates the
+                # InstallPlan a few seconds after the Subscription, so an early exit
+                # leaves pinned Manual installs stuck in UpgradePending forever.)
+                total=$(oc get subscription -n "$NS" -o name 2>/dev/null | wc -l | tr -d ' ')
+                if [ "${total:-0}" -eq 0 ]; then
+                  echo "No Subscriptions in $NS — nothing to approve"
+                  exit 0
+                fi
+                done_count=$(oc get subscription -n "$NS" -o jsonpath='{range .items[*]}{.status.installedCSV}{"\n"}{end}' 2>/dev/null | grep -c . || true)
+                if [ "${done_count:-0}" -ge "${total:-0}" ]; then
+                  echo "All ${total} Subscription(s) in $NS have an installed CSV — done"
                   exit 0
                 fi
                 sleep 5
