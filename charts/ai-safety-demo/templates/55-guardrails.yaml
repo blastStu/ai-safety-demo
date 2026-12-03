@@ -80,6 +80,25 @@ roleRef:
   kind: Role
   name: nemo-guardrails-caller
 ---
+# In-cluster evaluators (garak) cannot verify the OpenShift service-serving
+# certificate on 8443, so publish the NeMo application port directly over http
+# — the same shape as the predictor services on :8080. The external Route keeps
+# kube-rbac-proxy auth; this listener is cluster-internal only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: nemo-guardrails-plain
+  namespace: {{ $g.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | default "1" | quote }}
+spec:
+  selector:
+    app: nemo-guardrails
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000
+---
 apiVersion: trustyai.opendatahub.io/v1alpha1
 kind: NemoGuardrails
 metadata:

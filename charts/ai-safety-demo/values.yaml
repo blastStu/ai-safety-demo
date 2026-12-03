@@ -170,6 +170,13 @@ models:
   qwen:
     storageUri: oci://registry.redhat.io/rhai/modelcar-redhatai-qwen3-6-35b-a3b-fp8:3.0
 
+# Pre-generated prompts for the 01/02 benchmarks (SDG bypass). The file is
+# embedded in the chart at files/intents.csv and seeded into SeaweedFS.
+redteam:
+  intents:
+    bucket: evalhub
+    key: red-teaming-configs/intents.csv
+
 # V1.2 — NeMo Guardrails in front of the assessment target.
 # The shipped profile is reused via import_paths, never vendored; see
 # templates/55-guardrails.yaml for the design notes.

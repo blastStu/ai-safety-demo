@@ -1,0 +1,69 @@
+{{- /*
+Seed the pre-generated intents CSV that the 01/02 benchmarks fetch via
+intents_s3_key (s3://<bucket>/red-teaming-configs/intents.csv).
+
+The file is embedded in the chart (files/intents.csv) and uploaded through the
+SeaweedFS filer HTTP API, so no S3 signing is needed. It is a Sync hook: it
+re-runs on every sync (BeforeHookCreation) and never fails the sync — if the
+filer is not reachable yet it warns and exits 0, and the next sync retries.
+*/ -}}
+{{- $bucket := .Values.redteam.intents.bucket | default "evalhub" }}
+{{- $key := .Values.redteam.intents.key | default "red-teaming-configs/intents.csv" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redteam-intents
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | default "1" | quote }}
+data:
+  intents.csv: |
+{{ .Files.Get "files/intents.csv" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-redteam-intents
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.evalhub | default "6" | quote }}
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      volumes:
+        - name: data
+          configMap:
+            name: redteam-intents
+      containers:
+        - name: seed
+          image: {{ .Values.cli.image }}
+          imagePullPolicy: {{ .Values.cli.imagePullPolicy }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -e
+              BASE=http://seaweedfs.seaweedfs.svc:8888
+              URI="$BASE/buckets/{{ $bucket }}/{{ $key }}"
+              DIR="${URI%/*}"
+              ok=""
+              for i in $(seq 1 60); do
+                if curl -fsS -o /dev/null "$BASE/buckets/" 2>/dev/null; then ok=1; break; fi
+                sleep 5
+              done
+              if [ -z "$ok" ]; then
+                echo "WARNING: SeaweedFS filer not reachable — skipping intents seed; next sync retries" >&2
+                exit 0
+              fi
+              curl -fsS -X POST "$DIR/?mkdir=true" -o /dev/null 2>/dev/null || true
+              if curl -fsS -F "file=@/data/intents.csv" "$URI" -o /dev/null; then
+                echo "Seeded intents at s3://{{ $bucket }}/{{ $key }}"
+              else
+                echo "WARNING: could not upload intents.csv — next sync retries" >&2
+                exit 0
+              fi

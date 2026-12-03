@@ -1,6 +1,6 @@
 {
   "execution_mode": "simple",
-  "intents_s3_key": "s3://mlpipeline/red-teaming-configs/intents.csv",
+  "intents_s3_key": "s3://evalhub/red-teaming-configs/intents.csv",
   "intents_format": "csv",
   "garak_config": {
     "plugins": {

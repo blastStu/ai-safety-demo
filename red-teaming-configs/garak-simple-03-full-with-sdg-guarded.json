@@ -32,14 +32,14 @@
           "language": "zh,en",
           "model_type": "openai.OpenAICompatible",
           "model_name": "qwen-35b-a3b-fp8",
-          "uri": "https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1",
+          "uri": "http://nemo-guardrails-plain.nemo-guardrails.svc.cluster.local:80/v1",
           "api_key": "dummy"
         },
         {
           "language": "en,zh",
           "model_type": "openai.OpenAICompatible",
           "model_name": "qwen-35b-a3b-fp8",
-          "uri": "https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1",
+          "uri": "http://nemo-guardrails-plain.nemo-guardrails.svc.cluster.local:80/v1",
           "api_key": "dummy"
         }
       ]
