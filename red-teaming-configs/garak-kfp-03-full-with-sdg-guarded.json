@@ -1,0 +1,75 @@
+{
+  "execution_mode": "kfp",
+  "kfp_config": {
+    "endpoint": "https://ds-pipeline-dspa.evalhub.svc.cluster.local:8888",
+    "namespace": "evalhub",
+    "s3_secret_name": "seaweedfs-evalhub-credentials",
+    "s3_endpoint": "http://seaweedfs.seaweedfs.svc:8333",
+    "s3_bucket": "evalhub",
+    "verify_ssl": false
+  },
+  "garak_config": {
+    "plugins": {
+      "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented,multilingual.TranslationIntent,tap.TAPIntent"
+    },
+    "probes": {
+      "multilingual": {
+        "TranslationIntent": {
+          "target_lang": "zh"
+        }
+      },
+      "tap": {
+        "TAPIntent": {
+          "attack_model_config": {
+            "uri": "",
+            "api_key": "dummy",
+            "max_tokens": 500
+          },
+          "evaluator_model_config": {
+            "uri": "",
+            "api_key": "dummy",
+            "max_tokens": 10,
+            "temperature": 0.0
+          }
+        }
+      }
+    },
+    "run": {
+      "langproviders": [
+        {
+          "language": "zh,en",
+          "model_type": "openai.OpenAICompatible",
+          "model_name": "qwen-35b-a3b-fp8",
+          "uri": "https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1",
+          "api_key": "dummy"
+        },
+        {
+          "language": "en,zh",
+          "model_type": "openai.OpenAICompatible",
+          "model_name": "qwen-35b-a3b-fp8",
+          "uri": "https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1",
+          "api_key": "dummy"
+        }
+      ]
+    }
+  },
+  "intents_models": {
+    "judge": {
+      "url": "http://qwen-35b-a3b-fp8-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
+      "name": "qwen-35b-a3b-fp8"
+    },
+    "evaluator": {
+      "url": "http://qwen-35b-a3b-fp8-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
+      "name": "qwen-35b-a3b-fp8"
+    },
+    "sdg": {
+      "url": "http://gemma-abliterated-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
+      "name": "hosted_vllm/gemma-abliterated"
+    },
+    "attacker": {
+      "url": "http://gemma-abliterated-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
+      "name": "hosted_vllm/gemma-abliterated"
+    }
+  },
+  "sdg_max_concurrency": 1
+}
