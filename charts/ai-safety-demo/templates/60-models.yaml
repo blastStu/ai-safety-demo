@@ -239,14 +239,29 @@ spec:
             - -c
             - |
               set -e
-              # Wait for both predictors to be Ready so their SAs exist
+              NS={{ .Values.models.namespace }}
+              # Models pull ~37GB on a cold cluster. Wait patiently, then skip cleanly
+              # if they are not ready yet — the next sync retries. Never fail the sync.
+              ALL_READY=1
               for n in gemma-abliterated qwen-35b-a3b-fp8; do
-                for i in $(seq 1 60); do
-                  oc get inferenceservice "$n" -n {{ .Values.models.namespace }} -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -q True && break
+                ok=""
+                for i in $(seq 1 120); do
+                  if oc get inferenceservice "$n" -n "$NS" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -q True; then ok=1; break; fi
                   sleep 5
                 done
+                if [ -z "$ok" ]; then echo "  $n not Ready yet"; ALL_READY=0; fi
               done
-              GEMMA_TOK=$(oc create token gemma-abliterated-predictor -n {{ .Values.models.namespace }} --duration=24h)
+              if [ "$ALL_READY" != "1" ]; then
+                echo "WARNING: predictors not Ready yet — skipping redteam-api-keys; next sync will create it" >&2
+                exit 0
+              fi
+              for sa in gemma-abliterated-predictor qwen-35b-a3b-fp8-predictor; do
+                if ! oc get serviceaccount "$sa" -n "$NS" >/dev/null 2>&1; then
+                  echo "WARNING: serviceaccount $sa missing — skipping redteam-api-keys; next sync retries" >&2
+                  exit 0
+                fi
+              done
+              GEMMA_TOK=$(oc create token gemma-abliterated-predictor -n "$NS" --duration=24h)
               QWEN_TOK=$(oc create token qwen-35b-a3b-fp8-predictor -n {{ .Values.models.namespace }} --duration=24h)
               oc create secret generic redteam-api-keys -n {{ .Values.evalhub.namespace }} \
                 --from-literal=api-key="$QWEN_TOK" \
