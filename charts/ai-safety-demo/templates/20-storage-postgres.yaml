@@ -147,7 +147,7 @@ metadata:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.storageAndCredentials | quote }}
     # Sync hook, not a plain Job: re-runnable, no Job.spec.template immutability failures.
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,HookError
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
 spec:
   template:
     spec:

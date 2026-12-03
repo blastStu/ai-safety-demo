@@ -224,7 +224,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "6"
     argocd.argoproj.io/hook: Sync
-    argocd.argoproj.io/hook-delete-policy: HookSucceeded,HookFailed,HookError
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
 spec:
   template:
     spec:
