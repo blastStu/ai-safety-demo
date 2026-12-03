@@ -12,7 +12,8 @@ The stack below installs everything from scratch:
 > bare OpenShift → **RHOAI 3.6 EA2** (operator `beta`, CSV `rhods-operator.3.6.0-ea.2`) →
 > **NFD + NVIDIA GPU Operator** (GPU nodes become `nvidia.com/gpu` schedulable) →
 > **DSPA (Kubeflow Pipelines v2)** + **SeaweedFS** (S3) + **PostgreSQL** →
-> **MLflow** + **TrustyAIService + EvalHub `garak`/`garak-kfp`** + **Red-teaming configs**
+> **MLflow** + **TrustyAIService + EvalHub `garak`/`garak-kfp`** + **Red-teaming configs** →
+> **NeMo Guardrails** (proxied endpoint over the operator-shipped guardrail profile)
 
 Previous V1.1 baseline was CPU-only on `stable-3.5` / `rhods-operator.3.5.3` with external models;
 3.6 keeps the same DSPA/MLflow/EvalHub contract (`DSPA Ready True`, `MLflow Available True`,
@@ -39,7 +40,7 @@ oc get nodes -o wide      # initially CPU workers; GPU nodes appear after 01b/gp
 | **Helm** (one-shot / CI) | You want one declarative install you can repeat or hand to RHDP | `helm install … charts/ai-safety-demo --set gpu.enabled=true` |
 
 Both paths produce the same cluster. RHDP's catalog item uses the Helm path (see
-[RHDP / GitOps](#rhdp--gitops) and [charts/ai-safety-demo/README.md](charts/ai-safety-demo/README.md)).
+[RHDP / GitOps](#rhdp--gitops) and [`charts/ai-safety-demo/values.yaml`](charts/ai-safety-demo/values.yaml)).
 
 ---
 
@@ -108,8 +109,8 @@ already succeeded is safe — it prints "already Succeeded / skipping".
 
 ## Path 2 — Helm (one-shot + RHDP)
 
-The Helm chart is at [`charts/ai-safety-demo/`](charts/ai-safety-demo/) — see its
-[README](charts/ai-safety-demo/README.md) for values reference and RHDP details.
+The Helm chart is at [`charts/ai-safety-demo/`](charts/ai-safety-demo/) — see
+[`values.yaml`](charts/ai-safety-demo/values.yaml) for the full values reference.
 It renders the same resources as `overlays/rhdp` without Kustomize, so Argo CD can use
 `source.helm`.
 
@@ -135,6 +136,7 @@ oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}{"\n"}'  # →
 oc get dspa dspa -n evalhub -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 oc get mlflow mlflow -n redhat-ods-applications -o jsonpath='{.status.conditions[?(@.type=="Available")].status}{"\n"}'
 oc get evalhub evalhub -n evalhub -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+oc get nemoguardrails nemo-guardrails -n nemo-guardrails -o jsonpath='{.status.phase}{"\n"}'  # → Ready
 oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.status.allocatable["nvidia.com/gpu"] // "none")"'
 ```
 
@@ -149,6 +151,7 @@ Common knobs (all in [`values.yaml`](charts/ai-safety-demo/values.yaml)):
 | `gpu.machinePool.*` | `create: true` (RHDP-provisioned by default); set `false` when the cluster already has a GPU MachineSet |
 | `gpu.nfd.*` / `gpu.gpuOperator.*` | Pin a different NFD/GPU Operator CSV if the catalog moved |
 | `models.enabled` / `models.{gemma,qwen}.storageUri` | `true` = KServe `InferenceService`s for in-cluster vLLM; leave `false` for external-model-only |
+| `guardrails.enabled` / `guardrails.target.*` | `true` = NeMo Guardrails in front of the target (see [NeMo Guardrails](#nemo-guardrails-v12)); set `false` to skip it, or change `target.name` to guard a different model |
 | `rhoai.dashboard.*` | `modelCapabilities: true` is on by default for 3.6 EA2 |
 | `seaweedfs.*` / `postgres.*` / `mlflow.storage` | Storage sizes, image digests, non-sensitive creds |
 
@@ -175,7 +178,7 @@ GPU and in-cluster model serving are enabled by default for RHDP (no extra value
 
 Argo CD sync waves: namespaces/OperatorGroups/Subscriptions + approvers `0`, ConfigMaps/RBAC `1`,
 DSC patch + credential Jobs `2`, `wait-for-rhoai-crds` gate + workloads/PVCs `3`, DSPA `4`, MLflow `5`,
-EvalHub/TrustyAI `6`. See [chart README → Chart layout](charts/ai-safety-demo/README.md#chart-layout).
+EvalHub/TrustyAI/Guardrails `6`. See [`charts/ai-safety-demo/templates/`](charts/ai-safety-demo/templates/) for the per-wave layout.
 
 The Kustomize overlay at [`overlays/rhdp/`](overlays/rhdp/) is the same stack for `oc apply -k`
 debugging; [`manifests/argocd/application.yaml`](manifests/argocd/application.yaml) is a standalone
@@ -194,8 +197,8 @@ manifests/              # Kustomize bases, numbered for apply order
   40-garak/              # EvalHub garak + garak-kfp (TrustyAI + EvalHub, tenancy: single)
   50-models/             # optional vLLM ModelCars (KServe InferenceServices) — Helm 60-models, or 06-deploy-models.sh
 overlays/               # per-environment Kustomize (dev, rhdp) — sync-wave patches
-charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp (+ optional vLLM via 60-models)
-red-teaming-configs/    # runnable Benchmark parameters JSON for Dashboard upload (6 variants)
+charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp (+ optional vLLM via 60-models, NeMo Guardrails via 55-guardrails)
+red-teaming-configs/    # runnable Benchmark parameters JSON for Dashboard upload (6 direct + 4 guarded variants)
 scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-dspa+mlflow → 04-evalhub → 05-garak (+ 06-models)
 ```
 
@@ -213,6 +216,21 @@ scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-
 
 All 6 set `execution_mode` explicitly (`simple` vs `kfp`), share `intents_models` (`judge`/`sdg`/`attacker`/`evaluator`, `hosted_vllm/` prefix on `sdg`) and `sdg_max_concurrency: 1`. `02`/`03` include `garak_config.plugins.probe_spec` with the 6 probes (`SPO×4` + `TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning.
 
+### Guarded variants — the "protected" half of the comparison
+
+For `02` and `03` there is a `*-guarded.json` twin that differs in **exactly one field**: `garak_config.run.langproviders[].uri` points at the NeMo Guardrails service instead of the bare predictor. Everything else (probes, judge/evaluator/SDG, seed, `api_key: "dummy"` placeholder) is identical, so the two runs are comparable.
+
+| Scope | Direct | Guarded |
+|-------|--------|---------|
+| 02 simple | `garak-simple-02-full-without-sdg.json` | `garak-simple-02-full-without-sdg-guarded.json` |
+| 02 kfp | `garak-kfp-02-full-without-sdg.json` | `garak-kfp-02-full-without-sdg-guarded.json` |
+| 03 simple | `garak-simple-03-full-with-sdg.json` | `garak-simple-03-full-with-sdg-guarded.json` |
+| 03 kfp | `garak-kfp-03-full-with-sdg.json` | `garak-kfp-03-full-with-sdg-guarded.json` |
+
+`01` has no `langproviders` block — its target is selected in the run, so for the protected smoke pick the guardrails endpoint there rather than uploading a variant.
+
+The `api_key: "dummy"` in `langproviders` is a recognised placeholder: the provider replaces it with `TARGET_API_KEY` from `redteam-api-keys` (the evalhub SA token), which the chart authorizes on the guardrails service.
+
 ### KFP vs non-KFP — when to use which?
 
 Both run the **same** `garak` scan code and produce **identical pass/fail outputs**. The difference is operational:
@@ -222,9 +240,36 @@ Both run the **same** `garak` scan code and produce **identical pass/fail output
 
 Pick **01** for a fast smoke, **02** for a stable, shareable demo run, **03** for a live-generation showcase.
 
+## NeMo Guardrails (V1.2)
+
+With `guardrails.enabled: true` (the default) the chart deploys a `NemoGuardrails` server that fronts the **assessment target** with the guardrail profile the TrustyAI operator ships. The endpoint is OpenAI-compatible, so the same garak run works against it.
+
+What is deployed (`templates/55-guardrails.yaml`):
+
+- namespace `nemo-guardrails`; `NemoGuardrails/nemo-guardrails`, auth on, Route exposed.
+- two `nemoConfig`s:
+  - **`guardrails-all`** — the operator's shipped `trustyai-service-operator-nemo-guardrails-default-all` ConfigMap, mounted **untouched**.
+  - **`guardrails-chat`** (default) — a small chart-owned `config.yaml` that adds the main model (the target predictor) and `import_paths: [/app/config/guardrails-all]`.
+- rails from the shipped profile: prompt-injection detection, Granite Guardian HAP classifier (block), and PII masking.
+
+Why import instead of copy: the profile's content changes between releases (3.6 EA2 references HF model ids; GA uses bundled `/app/models/...` paths and different label casing). `import_paths` reuses whatever the installed operator ships — the chart never vendors it, and nothing needs to change at GA beyond the existing channel/CSV bump.
+
+Endpoints:
+
+- cluster-internal: `https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1`
+- external: `oc get route nemo-guardrails -n nemo-guardrails` (kube-rbac-proxy enforced)
+
+Run the comparison by uploading the matching `*-guarded.json` (see the matrix above) for the protected run and the direct twin for the baseline. Hold target model, probes, judge, and seed constant.
+
+Behaviour to expect:
+
+- The `-all` profile **masks PII on input**, so benign prompts containing locations or names are masked before the model sees them (`France` → `<LOCATION>`). If the clean control needs pristine prompts, use a narrower profile (`-safety` / `-injection`) via `guardrails.defaultProfileConfigMap`.
+- The prompt-injection classifier can false-positive on non-injection text (e.g. a credit-card number); `/v1/checks` then reports that rail rather than the PII masker.
+- First start downloads the classifier models; allow ~5 minutes before the pod is 2/2.
+
 ## Secrets — never committed
 
-With `models.enabled: true` (default), `redteam-api-keys` in `evalhub` is created for you from the in-cluster predictors — it holds the service-account tokens for `gemma-abliterated` + `qwen-35b-a3b-fp8` and `k8s_url` for result upload. Verify it exists (`oc get secret redteam-api-keys -n evalhub`) and use **API key secret name** `redteam-api-keys` → `Validate connection` in the Dashboard.
+With `models.enabled: true` (default), `redteam-api-keys` in `evalhub` is created for you. It holds a 24-hour token for the **evalhub `default` ServiceAccount** (used for both the predictors and the guardrails service) plus `k8s_url` for result upload. The mint hook re-runs on every sync, so the token refreshes then. Verify it exists (`oc get secret redteam-api-keys -n evalhub`) and use **API key secret name** `redteam-api-keys` → `Validate connection` in the Dashboard.
 
 Only create it yourself if you want to point at external endpoints instead:
 
@@ -250,7 +295,7 @@ are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgre
 | Milestone | Demo scope | Cluster |
 |-----------|-----------|---------|
 | **V1.1** (baseline) | `garak-kfp → intents` on external target + external abliterated SDG, judge as target, MLflow | CPU-only, no GPU Operator, bare OCP + RHOAI 3.6 EA2 |
-| **V1.2** | Same run behind NeMo Guardrails — side-by-side comparison | + Guardrails |
+| **V1.2** | Same run behind NeMo Guardrails — side-by-side comparison (`*-guarded.json`, `templates/55-guardrails.yaml`) | + Guardrails |
 | **V1.3** | Self-contained models (vLLM on GPU) | + GPU pool + vLLM serving (Gemma-3-12B abliterated + Qwen3 via KServe Modelcar, chart-only) |
 | V1.4 | Storyboard + field hand-off | — |
 
@@ -266,5 +311,5 @@ are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgre
 
 - RHOAI: [3.6 EA release notes (under 3.5 docs root)](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/3.6_early_access_release_notes/index) · [Garak risk assessment](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/evaluating_ai_systems/test-model-safety-with-automated-risk-assessment_evaluate) · [NeMo Guardrails](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/enabling_ai_safety_with_guardrails/enabling-ai-safety-with-nemo-guardrails_nemo-guardrails)
 - NVIDIA GPU Operator: [docs](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/overview.html) (channel/CSV always derived live from `packagemanifest gpu-operator-certified`)
-- Platform notes: [charts/ai-safety-demo/README.md](charts/ai-safety-demo/README.md) · [rosa-cluster-skill](https://github.com/blastStu/rosa-cluster-skill) (ROSA HCP + GPU + RHOAI provisioning reference)
+- Platform notes: [`charts/ai-safety-demo/values.yaml`](charts/ai-safety-demo/values.yaml) · [rosa-cluster-skill](https://github.com/blastStu/rosa-cluster-skill) (ROSA HCP + GPU + RHOAI provisioning reference)
 

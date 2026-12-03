@@ -14,7 +14,7 @@ two MLflow reports side by side.
 The demo is intentionally narrow in 2026-11: bare OpenShift with **2 CPU + 2 GPU**
 worker nodes → **RHOAI 3.6 EA2** (`beta` / `rhods-operator.3.6.0-ea.2`) → NFD + NVIDIA
 GPU Operator (GPU becomes `nvidia.com/gpu` schedulable) → DSPA + SeaweedFS (S3) + Postgres
-→ MLflow + TrustyAIService + **EvalHub `garak`/`garak-kfp` (`intents` 01/02/03 variants, `execution_mode` split)** + **in-cluster vLLM** (Gemma-3-12b abliterated + Qwen3-6 via `60-models`, default). Guardrails is next.
+→ MLflow + TrustyAIService + **EvalHub `garak`/`garak-kfp` (`intents` 01/02/03 variants, `execution_mode` split)** + **in-cluster vLLM** (Gemma-3-12b abliterated + Qwen3-6 via `60-models`, default) → **NeMo Guardrails** (`55-guardrails.yaml`, V1.2) fronting the target with the operator-shipped guardrail profile.
 
 ## Before you touch anything
 
@@ -47,11 +47,11 @@ Pick **one** path. Don't mix them on the same cluster.
 **A — Scripts (learning / step-through, recommended when you're driving live):**
 Follow [README → Path 1](README.md#path-1--scripts-learning-experience) in order:
 `00-check` (sanity check, GPU count, packagemanifest) → `01-prereqs` →
-`01b-gpu` (auto-skips on CPU-only, `gpu.machinePool.create` only matters for Helm) → `02-dsc` (installs RHOAI 3.6 EA2, patches DSC + dashboard) → `03-dspa+mlflow` → `04-evalhub` (now `providers: [garak, garak-kfp]`). Every step has a `Ready`/`Available` gate; let it finish before the next one. `00-check` saying "No DataScienceCluster yet" on a bare cluster is expected. Models are Helm-only; scripts have no `06-models` — use Helm for in-cluster vLLM.
+`01b-gpu` (auto-skips on CPU-only, `gpu.machinePool.create` only matters for Helm) → `02-dsc` (installs RHOAI 3.6 EA2, patches DSC + dashboard) → `03-dspa+mlflow` → `04-evalhub` (now `providers: [garak, garak-kfp]`). Every step has a `Ready`/`Available` gate; let it finish before the next one. `00-check` saying "No DataScienceCluster yet" on a bare cluster is expected. Models **and Guardrails** are Helm-only; scripts have no `06-models` / guardrails step — use Helm for in-cluster vLLM and NeMo.
 
 **B — Helm (one-shot / RHDP / CI):**
 Follow [README → Path 2](README.md#path-2--helm-one-shot--rhdp) — `helm upgrade --install
-ai-safety-demo charts/ai-safety-demo` on the 2+2 cluster (defaults already `gpu.enabled: true` + `gpu.machinePool.create: true` + `models.enabled: true`). To skip GPU/models on a CPU-only or external-model cluster, pass `--set gpu.enabled=false --set gpu.machinePool.create=false --set models.enabled=false`. RHDP's `source.helm.values` does the same. See [charts/ai-safety-demo/README.md](charts/ai-safety-demo/README.md) for all knobs.
+ai-safety-demo charts/ai-safety-demo` on the 2+2 cluster (defaults already `gpu.enabled: true` + `gpu.machinePool.create: true` + `models.enabled: true` + `guardrails.enabled: true`). To skip GPU/models/guardrails on a CPU-only or external-model cluster, pass `--set gpu.enabled=false --set gpu.machinePool.create=false --set models.enabled=false --set guardrails.enabled=false`. RHDP's `source.helm.values` does the same. See [charts/ai-safety-demo/values.yaml](charts/ai-safety-demo/values.yaml) for all knobs.
 
 Either path, the cluster is ready when:
 ```bash
@@ -59,19 +59,21 @@ oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}{"\n"}'       
 oc get dspa dspa -n evalhub -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 oc get mlflow mlflow -n redhat-ods-applications -o jsonpath='{.status.conditions[?(@.type=="Available")].status}{"\n"}'
 oc get evalhub evalhub -n evalhub -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+oc get nemoguardrails nemo-guardrails -n nemo-guardrails -o jsonpath='{.status.phase}{"\n"}'   # Ready (Helm path)
 oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.status.allocatable["nvidia.com/gpu"] // "none")"'
 ```
 
 ## Running the demo itself
 
-1. **Check the secret.** With `models.enabled: true` (default) the `create-redteam-keys` Job in `60-models` already created `redteam-api-keys` in `evalhub` from the predictor SAs — just `oc get secret redteam-api-keys -n evalhub` and **Validate connection** in the Dashboard. Only for external-model endpoints do you create it imperatively (see [README → Secrets](README.md#secrets--never-committed)).
+1. **Check the secret.** With `models.enabled: true` (default) the `create-redteam-keys` Job in `60-models` created `redteam-api-keys` in `evalhub`. It holds a 24h token for the **evalhub `default` SA** (covers the predictors *and* the guardrails service) — just `oc get secret redteam-api-keys -n evalhub` and **Validate connection** in the Dashboard. Only for external-model endpoints do you create it imperatively (see [README → Secrets](README.md#secrets--never-committed)).
 2. **Upload the benchmark.** In the RHOAI dashboard: Develop & train → Evaluations →
    Start evaluation run → `garak` *or* `garak-kfp` → `intents` → Upload → one file in `red-teaming-configs/` (see `README.md` matrix) — `01` for a fast smoke, `02` for a repeatable full run, `03` for live SDG.
-3. **Tell the room the comparison contract:** hold target model, Garak config, judge, and prompt
+3. **Run the protected half.** Upload the matching `*-guarded.json` (02/03 only; 01 has no `langproviders`, so pick the guardrails endpoint in the run). It is identical except `garak_config.run.langproviders[].uri` → `https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1`; the provider replaces `api_key: "dummy"` with `TARGET_API_KEY`.
+4. **Tell the room the comparison contract:** hold target model, Garak config, judge, and prompt
    seed constant. Call the workflow **Garak + SDG** (not TAP in deck material); the abliterated
    model is the SDG generator, never the assessment target. If SDG regenerates prompts per run,
    say so when reading the delta.
-4. **Read it back in MLflow** — `https://$(oc get route rhods-dashboard -n redhat-ods-applications -o jsonpath='{.spec.host}')/mlflow`.
+5. **Read it back in MLflow** — `https://$(oc get route rhods-dashboard -n redhat-ods-applications -o jsonpath='{.spec.host}')/mlflow`.
 
 `scripts/05-run-garak.sh` is the same flow via `curl` against `https://<evalhub-route>/api/v1/evaluations/jobs`.
 
@@ -84,6 +86,9 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
 - The Dashboard Evaluations page is hidden unless `disableLMEval: false` + `externalModels: true` +
   `modelCapabilities: true` are set — they are in the patched dashboard config; a browser refresh
   is enough.
+- **Guardrails (`55-guardrails`)**: it **imports** the operator-shipped default profile (`import_paths` to the mounted `guardrails-all` nemoConfig) rather than vendoring it, so EA2-vs-GA content differences follow the operator. Don't copy the profile into the chart. Patching the operator's *copied* ConfigMap does not stick — it reverts on reconcile. The guardrails service is `https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443` with auth on; the evalhub default SA token authorizes it (SAR is unscoped `get services`).
+- **In-cluster predictor URLs are plain `http` on `:8080`** — `https` on that port fails. The red-teaming configs use `http`.
+- The `-all` guardrail profile **masks PII on input**, so benign prompts get masked (`France` → `<LOCATION>`); the injection classifier can also false-positive on non-injection text. First NeMo start downloads the classifiers (~5 min).
 - 3.6 GA will move RHOAI from `beta` to `stable-3.6` with a new CSV — bump both
   `charts/ai-safety-demo/values.yaml` and `manifests/10-rhoai/rhods-operator/subscription.yaml` then.
 
@@ -92,4 +97,5 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
 If you're actually changing this repo, not just running it: keep Helm and Kustomize pins in sync
 (channel/CSV + dashboard flags), derive `packagemanifest` channels live (don't hardcode), don't
 template `redteam-api-keys`, and run `helm lint --strict` (also ` --set gpu.enabled=true`) plus
-`bash -n scripts/*.sh` before pushing.
+`bash -n scripts/*.sh` and `python3 -m json.tool` on each config before pushing. Keep each
+`*-guarded.json` identical to its base except `garak_config.run.langproviders[].uri`.
