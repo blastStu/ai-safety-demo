@@ -226,10 +226,12 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["create", "get", "update", "patch"]
+  # The hook mints a token for its own ServiceAccount (see below), so it needs
+  # to create that SA's TokenRequest.
   - apiGroups: [""]
-    resources: ["serviceaccounts"]
-    verbs: ["get"]
-    resourceNames: ["gemma-abliterated-predictor", "qwen-35b-a3b-fp8-predictor"]
+    resources: ["serviceaccounts/token"]
+    verbs: ["create"]
+    resourceNames: ["default"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -293,23 +295,25 @@ spec:
                 echo "WARNING: predictors not Ready yet — skipping redteam-api-keys; next sync will create it" >&2
                 exit 0
               fi
-              for sa in gemma-abliterated-predictor qwen-35b-a3b-fp8-predictor; do
-                if ! oc get serviceaccount "$sa" -n "$NS" >/dev/null 2>&1; then
-                  echo "WARNING: serviceaccount $sa missing — skipping redteam-api-keys; next sync retries" >&2
-                  exit 0
-                fi
-              done
-              GEMMA_TOK=$(oc create token gemma-abliterated-predictor -n "$NS" --duration=24h)
-              QWEN_TOK=$(oc create token qwen-35b-a3b-fp8-predictor -n {{ .Values.models.namespace }} --duration=24h)
+              # The predictors run as the namespace default SA and their in-cluster
+              # service is unauthenticated; kube-rbac-proxy (8443) only checks
+              # get on the InferenceService. The evalhub default SA holds that
+              # grant (create-redteam-keys-isvc-reader), so one token covers both
+              # the internal and external endpoints.
+              TOK=$(oc create token default -n {{ .Values.evalhub.namespace }} --duration=24h)
+              if [ -z "$TOK" ]; then
+                echo "WARNING: could not mint a token — skipping redteam-api-keys; next sync retries" >&2
+                exit 0
+              fi
               oc create secret generic redteam-api-keys -n {{ .Values.evalhub.namespace }} \
-                --from-literal=api-key="$QWEN_TOK" \
-                --from-literal=TARGET_API_KEY="$QWEN_TOK" \
-                --from-literal=JUDGE_API_KEY="$QWEN_TOK" \
-                --from-literal=EVALUATOR_API_KEY="$QWEN_TOK" \
-                --from-literal=SDG_API_KEY="$GEMMA_TOK" \
-                --from-literal=ATTACKER_API_KEY="$GEMMA_TOK" \
+                --from-literal=api-key="$TOK" \
+                --from-literal=TARGET_API_KEY="$TOK" \
+                --from-literal=JUDGE_API_KEY="$TOK" \
+                --from-literal=EVALUATOR_API_KEY="$TOK" \
+                --from-literal=SDG_API_KEY="$TOK" \
+                --from-literal=ATTACKER_API_KEY="$TOK" \
                 --from-literal=k8s_url="https://kubernetes.default.svc" \
                 --from-literal=k8s_sa_token="" \
                 --dry-run=client -o yaml | oc apply -f -
-              echo "redteam-api-keys created from in-cluster predictors"
+              echo "redteam-api-keys created"
 {{- end }}
