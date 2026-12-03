@@ -305,6 +305,7 @@ are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgre
 
 ## Troubleshooting
 
+- **EvalHub marks a job failed with `Failed to save evaluation results to MLflow` (HTTP 503 on `/mlflow-artifacts/...`)** — MLflow is running `--no-serve-artifacts`. The chart sets `spec.serveArtifacts: true` on the MLflow CR; if you changed it, restore that so run artifacts (scan reports) upload.
 - **EvalHub: `Workspace context is required for this request`** — EvalHub probes MLflow once at startup and caches the result. If its pod starts before MLflow's service answers, the probe concludes "workspaces disabled" and every experiment request fails that way. The chart's `wait-for-mlflow` hook (wave 5) prevents it on a fresh install. On an existing cluster, **delete the EvalHub pod** so it re-probes; `oc rollout restart` is reverted by the operator.
 - **Packagemanifest not found (`nfd` / `gpu-operator-certified`)** — catalog snapshot doesn't carry it.
   `01b-setup-gpu.sh` derives live; if it fails, check the marketplace is reachable and re-run after a catalog resync.
