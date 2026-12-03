@@ -20,6 +20,10 @@ spec:
     - secretRef:
         name: {{ .Values.mlflow.s3SecretName | quote }}
   replicas: {{ .Values.mlflow.replicas }}
+  # EvalHub uploads run artifacts (scan.report.html) through the MLflow
+  # artifact API; the default --no-serve-artifacts returns 503 and the job is
+  # marked failed. Proxy them to the S3 artifact root instead.
+  serveArtifacts: true
   storage:
     accessModes: [ReadWriteOnce]
     resources:
