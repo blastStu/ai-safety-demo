@@ -184,6 +184,37 @@ spec:
 ---
 # Wire the demo: create redteam-api-keys with in-cluster SA tokens once both
 # predictors are Ready — no <TOKEN> placeholders needed for the default demo.
+#
+# The mint hook's readiness gate reads InferenceServices in the models namespace;
+# a Role in evalhub cannot grant that, so bind a separate reader there.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: create-redteam-keys-isvc-reader
+  namespace: {{ .Values.models.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+rules:
+  - apiGroups: ["serving.kserve.io"]
+    resources: ["inferenceservices"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: create-redteam-keys-isvc-reader
+  namespace: {{ .Values.models.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: {{ .Values.evalhub.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: create-redteam-keys-isvc-reader
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -249,7 +280,14 @@ spec:
                   if oc get inferenceservice "$n" -n "$NS" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -q True; then ok=1; break; fi
                   sleep 5
                 done
-                if [ -z "$ok" ]; then echo "  $n not Ready yet"; ALL_READY=0; fi
+                if [ -z "$ok" ]; then
+                  echo "  $n not Ready yet"
+                  # Surface *why* when it was a read failure, not slow readiness:
+                  # a swallowed "forbidden" once hid a missing RBAC grant.
+                  oc get inferenceservice "$n" -n "$NS" >/dev/null 2>&1 \
+                    || oc get inferenceservice "$n" -n "$NS" 2>&1 | head -1
+                  ALL_READY=0
+                fi
               done
               if [ "$ALL_READY" != "1" ]; then
                 echo "WARNING: predictors not Ready yet — skipping redteam-api-keys; next sync will create it" >&2
