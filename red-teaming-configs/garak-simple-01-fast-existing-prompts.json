@@ -5,6 +5,9 @@
   "garak_config": {
     "plugins": {
       "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented"
+    },
+    "run": {
+      "generations": 1
     }
   },
   "intents_models": {
