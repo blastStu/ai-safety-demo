@@ -148,7 +148,8 @@ Common knobs (all in [`values.yaml`](charts/ai-safety-demo/values.yaml)):
 |-------|------|
 | `operators.rhoai.channel` / `startingCSV` | Bump to `stable-3.6` + GA CSV when 3.6 goes GA (today: `beta` / `rhods-operator.3.6.0-ea.2`) |
 | `gpu.enabled` | `true` on the 2+2 cluster; leave `false` on CPU-only clusters (NFD/GPU Operator not installed) |
-| `gpu.machinePool.*` | `create: true` (RHDP-provisioned by default); set `false` when the cluster already has a GPU MachineSet |
+| `gpu.machinePool.*` | `create: true` creates the 2 GPU nodes by cloning an IPI MachineSet; set `false` when GPU nodes already exist (RHDP) or on hosted/cloud control planes, where MachineSets do not exist |
+| `operators.certManager.enabled` | `false` on RHDP/RHOAI clusters (they ship cert-manager); `true` only on a genuinely bare cluster |
 | `gpu.nfd.*` / `gpu.gpuOperator.*` | Pin a different NFD/GPU Operator CSV if the catalog moved |
 | `models.enabled` / `models.{gemma,qwen}.storageUri` | `true` = KServe `InferenceService`s for in-cluster vLLM; leave `false` for external-model-only |
 | `guardrails.enabled` / `guardrails.target.*` | `true` = NeMo Guardrails in front of the target (see [NeMo Guardrails](#nemo-guardrails-v12)); set `false` to skip it, or change `target.name` to guard a different model |
@@ -184,6 +185,75 @@ EvalHub/TrustyAI/Guardrails `6`. See [`charts/ai-safety-demo/templates/`](charts
 The Kustomize overlay at [`overlays/rhdp/`](overlays/rhdp/) is the same stack for `oc apply -k`
 debugging; [`manifests/argocd/application.yaml`](manifests/argocd/application.yaml) is a standalone
 Argo Application for a Kustomize deployment. Prefer the Helm path for new RHDP leases.
+
+### Non-RHDP clusters (e.g. a hosted control plane)
+
+The chart does not care whether RHDP provisioned the cluster, as long as you start from the
+same handoff point: an OpenShift **4.22** cluster, bare (no NFD, no GPU Operator, no RHOAI),
+with a cluster-admin context and these worker nodes:
+
+| Pool | EC2 instance type | Count | Notes |
+|------|-------------------|-------|-------|
+| CPU workers | `m5a.2xlarge` | 2 | 8 vCPU / 32 GB each; matches the RHDP lease (`m5.2xlarge` is an equivalent Intel substitute) |
+| GPU workers | **`g6e.2xlarge`** | 2 | **one NVIDIA L40S 48 GB per node** — this is the GPU the model sizing and the `nvidia-gpu-l4` hardware profile expect |
+
+How you provision them is up to your own tooling; the chart only needs the result. Two things
+to get right:
+
+- **GPU workers are provisioned outside the chart.** The chart's `gpu.machinePool.create`
+  clones an IPI MachineSet and does nothing on hosted/cloud control planes — create the GPU
+  nodes with whatever your platform uses instead, and set `gpu.machinePool.create: false`.
+- **Taint the GPU nodes** `nvidia.com/gpu=true:NoSchedule`. The value `true` matters: the
+  `nvidia-gpu-l4` hardware profile and the model pods tolerate exactly that, and a taint
+  without a value leaves them unschedulable.
+
+Two values differ from a RHDP install:
+
+| Value | Non-RHDP | Why |
+|-------|----------|-----|
+| `gpu.machinePool.create` | `false` | no MachineSets on a hosted control plane; GPU nodes came from your platform |
+| `operators.certManager.enabled` | `true` | a bare cluster has no cert-manager (RHDP ships it) |
+
+On a bare cluster a single `helm upgrade --install` cannot build the release: the CRs
+(DSPA / MLflow / EvalHub / TrustyAI / NemoGuardrails / KServe) have no CRDs until their
+operators install. Argo CD handles this with sync waves; a plain Helm/`oc` run needs **two
+passes**:
+
+```bash
+S=charts/ai-safety-demo
+helm template ai-safety-demo "$S" \
+  --set gpu.enabled=true --set gpu.machinePool.create=false \
+  --set operators.certManager.enabled=true \
+  --set models.enabled=true --set guardrails.enabled=true > /tmp/ai-safety.yaml
+
+# Pass 1 — operators, namespaces, RBAC. "no matches for kind …" errors are expected
+# (the CRs; they succeed in pass 2 once OLM has installed the CRDs).
+oc apply -f /tmp/ai-safety.yaml
+
+# Wait until the chart's operators are installed (the chart uses Manual approval and its
+# approve-installplan hooks do the approving):
+for ns in openshift-cert-manager kueue-system openshift-nfd nvidia-gpu-operator redhat-ods-operator; do
+  oc get csv -n "$ns" --no-headers | grep -v Succeeded
+done   # repeat until this prints nothing
+
+# Pass 2 — the chart's hooks are Argo annotations, not Helm hooks: they already ran in
+# pass 1 and Jobs are immutable, so oc apply will not re-run them. Delete them first.
+oc get jobs -A -o json \
+  | jq -r '.items[] | select(.metadata.annotations["argocd.argoproj.io/hook"])
+           | "\(.metadata.namespace) \(.metadata.name)"' \
+  | while read -r ns nm; do oc delete job -n "$ns" "$nm" --ignore-not-found; done
+oc apply -f /tmp/ai-safety.yaml
+```
+
+Then use the same verification gates as the Helm path above. The namespace
+`redhat-ods-applications` is created by the RHOAI operator, so resources in it (the MLflow
+CR and its hooks) fail in pass 1 and succeed in pass 2 — expected. The GPU driver rollout and
+the ~37 GB model pulls dominate the wait (10–40 min); `nvidia.com/gpu` appears on the GPU
+nodes only after the driver DaemonSet is ready.
+
+> **Teardown:** remove the cluster with the same tooling that created it. If it shares
+> cluster-wide resources (an OIDC provider, IAM roles, network tags), delete only what the
+> cluster owns — never the shared pieces.
 
 ---
 
