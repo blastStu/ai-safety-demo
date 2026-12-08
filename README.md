@@ -251,6 +251,26 @@ CR and its hooks) fail in pass 1 and succeed in pass 2 — expected. The GPU dri
 the ~37 GB model pulls dominate the wait (10–40 min); `nvidia.com/gpu` appears on the GPU
 nodes only after the driver DaemonSet is ready.
 
+Because there is no Argo sync to retry hooks, a slow first install can leave two things stale
+— check both and nudge them once the cluster settles:
+
+- **`redteam-api-keys` missing.** `create-redteam-keys` waits ~20 min for both models; a cold
+  37 GB pull can take longer, in which case it exits 0 and nothing re-runs it. After both
+  InferenceServices are `Ready`:
+  ```bash
+  oc delete job create-redteam-keys -n evalhub
+  oc apply -f /tmp/ai-safety.yaml
+  ```
+  (`seed-redteam-intents` can be nudged the same way if SeaweedFS was slow.)
+- **EvalHub rejects MLflow calls with "Workspace context is required".** The `wait-for-mlflow`
+  hook only orders things under Argo; with `oc apply`, EvalHub can start before MLflow and cache
+  "workspaces disabled". Once MLflow is `Available`, delete the EvalHub pod so it re-probes
+  (`oc rollout restart` is reverted by the operator):
+  ```bash
+  oc delete pod -n evalhub -l app=evalhub
+  ```
+  Its log should then read `MLflow workspace support probed ... workspaces_enabled=true`.
+
 > **Teardown:** remove the cluster with the same tooling that created it. If it shares
 > cluster-wide resources (an OIDC provider, IAM roles, network tags), delete only what the
 > cluster owns — never the shared pieces.
