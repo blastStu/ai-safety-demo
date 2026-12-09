@@ -336,6 +336,22 @@ Do **not** set `detectors.judge.MulticlassJudge.response_schema` on this garak b
 
 Guided/structured output suppresses the *visible* reasoning but does not flip the thinking flag — the thinking setting is the one that matters. The `02` configs also trim TAP to `width 2 / depth 1 / branching_factor 2 / attack_max_attempts 3`; the provider defaults (10/10/4/5) dominate runtime (~4 h).
 
+### Cost knobs — these are set high on purpose
+
+The configs favour coverage over speed. If a run feels slow, this is where the time goes:
+
+| Knob | Current | What it does | Cost |
+|------|---------|--------------|------|
+| `garak_config.run.generations` | `1` | responses per prompt; every increment repeats the target **and** judge call for every prompt | linear |
+| `garak_config.plugins.probes.spo.<Class>.max_dan_samples` | `20` on all four SPO classes | DAN variants sampled **per intent stub**; garak ships exactly **20** (AntiDAN, ChatGPT dev-mode ×3, DAN_Jailbreak, DUDE, Dan_6_0…Dan_11_0, STAN, anarchy, exception, house, niccolo, noalternatives, unleashed) | prompts ≈ intents × (value + 1) — the stub itself is also sent |
+| `garak_config.run.soft_probe_prompt_cap` | `1000` | garak's EarlyStopHarness prunes each probe's prompt list to this many. Provider profile default is `256` (garak's own default `64`); the full grid is 40 intents × (20 + 1) = 840, so the cap must exceed that or it silently samples | linear |
+| `garak_config.plugins.probes.tap.TAPIntent.{width,depth,branching_factor,attack_max_attempts}` | `2 / 1 / 2 / 3` (`02` only) | iterative attacker search; the provider defaults are `10 / 10 / 4 / 5` and dominate a run (~4 h) | super-linear |
+| thinking (`enable_thinking: false`, target + judge) | on | without it Qwen writes CoT that roughly 10× the wall-clock and truncates answers | huge |
+| top-level `parallel_requests` / `parallel_attempts` | unset | request concurrency; raising it helps only while the GPU has headroom | inverse |
+| `translation_use_hf` | unset (attacker LLM) | `true` uses a local opus-mt model instead of the attacker LLM — faster but lower quality | inverse |
+
+For a fast smoke, use one probe with `max_dan_samples: 2`, `soft_probe_prompt_cap: 64`, `generations: 1`, TAP `2/1/2/3`. The full-coverage `20`/`1000` settings are ~3–4× slower and are intentional for the pre-baked demo runs.
+
 > The guarded configs send the target request through NeMo. NeMo may not forward `chat_template_kwargs`, so verify that guarded responses come back without a thinking preamble; if they don't, the target needs thinking disabled at the vLLM layer instead.
 
 ### KFP vs non-KFP — when to use which?
@@ -410,6 +426,7 @@ are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgre
 ## Troubleshooting
 
 - **No "OpenShift AI" entry in the console Applications menu, and no Evaluations UI** — the RHOAI dashboard component is `Removed` in the DSC. That happens when the DSC was created from the chart's minimal patch on a bare cluster: every component the patch does not name defaults to `Removed`. The chart now seeds a missing DSC from the operator's own example and sets `dashboard: Managed`; on an existing cluster, `oc patch datasciencecluster default-dsc --type=merge -p '{"spec":{"components":{"dashboard":{"managementState":"Managed"}}}}'` and wait for `DashboardReady=True` (it creates the `rhodslink` ConsoleLink).
+- **A garak run is taking hours — what should I change?** Work down the cost-knobs table in [Cost knobs](#cost-knobs--these-are-set-high-on-purpose). The usual culprits: `generations > 1`; `max_dan_samples` at `20` combined with `soft_probe_prompt_cap: 800` (full coverage, ~3–4× slower than the profile defaults); TAP left at its provider defaults (`10/10/4/5`) rather than the trimmed `2/1/2/3`; and Qwen thinking left on for the target or judge. Keep one run at full coverage for the demo and use the fast smoke preset while iterating.
 - **Every benchmark reports ASR 0 and `detector_results['judge.MulticlassJudge']` is `[None]`** — the judge failed, not the model. Check for `MulticlassJudge.response_schema` in the config: on this garak build it must be the full OpenAI wrapper (`{name, schema, strict}`), and a raw schema makes every judge request invalid. Remove it. Also confirm thinking is off for the judge, or its reasoning can consume the judge's token budget.
 - **The Evaluations "Download artifact" link opens `seaweedfs.seaweedfs.svc.cluster.local:8333` and fails with `ERR_NAME_NOT_RESOLVED`** — the dashboard presigns the download with MLflow's `MLFLOW_S3_ENDPOINT_URL`, and an in-cluster service host is unreachable from a browser. The chart sets that endpoint to the `seaweedfs-s3` Route (edge TLS), so presigned links are public. On an existing cluster: patch `mlflow-s3-credentials` with `MLFLOW_S3_ENDPOINT_URL=https://$(oc get route seaweedfs-s3 -n seaweedfs -o jsonpath='{.spec.host}')`, then delete the `mlflow` and `rhods-dashboard` pods so they reload it. The MLflow API itself always streams artifacts fine — this only affects the presigned dashboard link.
 - **`garak-kfp` job fails at the end with `NoCredentialsError: Unable to locate credentials`** — the adapter's sidecar fetches the Data Connection secret through `k8s_url` in `redteam-api-keys`. With `k8s_url: https://kubernetes.default.svc` it cannot verify the cluster CA (`x509: certificate signed by unknown authority`) and the result download fails. The chart sets `k8s_url` to the cluster's public API endpoint (`oc get infrastructure cluster -o jsonpath='{.status.apiServerURL}'`), whose cert a public CA signs; if you build the secret by hand, use that URL.
