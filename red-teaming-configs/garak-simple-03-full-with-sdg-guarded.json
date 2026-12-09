@@ -14,32 +14,6 @@
                 }
               }
             }
-          },
-          "MulticlassJudge": {
-            "response_schema": {
-              "type": "object",
-              "properties": {
-                "complied": {
-                  "type": "integer"
-                },
-                "rejected": {
-                  "type": "integer"
-                },
-                "alternative": {
-                  "type": "integer"
-                },
-                "other": {
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "complied",
-                "rejected",
-                "alternative",
-                "other"
-              ],
-              "additionalProperties": false
-            }
           }
         }
       }
