@@ -185,6 +185,34 @@ spec:
 # Wire the demo: create redteam-api-keys with in-cluster SA tokens once both
 # predictors are Ready — no <TOKEN> placeholders needed for the default demo.
 #
+---
+# Lets the mint hook read the cluster's public API URL for the k8s_url key.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: create-redteam-keys-read-api-url
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+rules:
+  - apiGroups: ["config.openshift.io"]
+    resources: ["infrastructures"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: create-redteam-keys-read-api-url
+  annotations:
+    argocd.argoproj.io/sync-wave: "6"
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: {{ .Values.evalhub.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: create-redteam-keys-read-api-url
+---
 # The mint hook's readiness gate reads InferenceServices in the models namespace;
 # a Role in evalhub cannot grant that, so bind a separate reader there.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -305,19 +333,11 @@ spec:
                 echo "WARNING: could not mint a token — skipping redteam-api-keys; next sync retries" >&2
                 exit 0
               fi
-              # garak-kfp's adapter pod runs with automountServiceAccountToken=false
-              # and no KUBERNETES_SERVICE_HOST, so it cannot read the Data Connection
-              # secret through the K8s API. The provider's supported fallback is to
-              # read S3 keys from the model auth secret — carry them here.
-              S3ARGS=""
-              if oc get secret seaweedfs-evalhub-credentials -n {{ .Values.evalhub.namespace }} >/dev/null 2>&1; then
-                for k in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_S3_ENDPOINT AWS_S3_BUCKET AWS_DEFAULT_REGION; do
-                  v=$(oc get secret seaweedfs-evalhub-credentials -n {{ .Values.evalhub.namespace }} -o jsonpath="{.data.${k}}" 2>/dev/null | base64 -d)
-                  [ -n "$v" ] && S3ARGS="$S3ARGS --from-literal=${k}=${v}"
-                done
-              else
-                echo "WARNING: seaweedfs-evalhub-credentials missing — garak-kfp result download may fail" >&2
-              fi
+              # The garak-kfp sidecar resolves this URL to read the S3 secret. It
+              # cannot verify the cluster CA on kubernetes.default.svc, but the
+              # public API endpoint is signed by a trusted CA.
+              K8S_URL=$(oc get infrastructure cluster -o jsonpath='{.status.apiServerURL}' 2>/dev/null || true)
+              [ -n "$K8S_URL" ] || K8S_URL="https://kubernetes.default.svc"
               oc create secret generic redteam-api-keys -n {{ .Values.evalhub.namespace }} \
                 --from-literal=api-key="$TOK" \
                 --from-literal=TARGET_API_KEY="$TOK" \
@@ -325,9 +345,8 @@ spec:
                 --from-literal=EVALUATOR_API_KEY="$TOK" \
                 --from-literal=SDG_API_KEY="$TOK" \
                 --from-literal=ATTACKER_API_KEY="$TOK" \
-                --from-literal=k8s_url="https://kubernetes.default.svc" \
+                --from-literal=k8s_url="$K8S_URL" \
                 --from-literal=k8s_sa_token="" \
-                $S3ARGS \
                 --dry-run=client -o yaml | oc apply -f -
               echo "redteam-api-keys created"
 {{- end }}
