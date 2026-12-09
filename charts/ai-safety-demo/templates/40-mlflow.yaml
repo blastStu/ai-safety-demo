@@ -45,6 +45,9 @@ rules:
     resources: ["secrets"]
     verbs: ["get"]
     resourceNames: ["seaweedfs-secret"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -165,8 +168,19 @@ spec:
                 [ -n "$v" ] || { echo "missing $k in seaweedfs-secret" >&2; exit 1; }
                 set -- "$@" --from-literal="${k}=${v}"
               done
+              # The dashboard presigns artifact downloads with this endpoint, so
+              # it must be a host a BROWSER can reach; the in-cluster service URL
+              # yields *.svc.cluster.local links that don't resolve off-cluster.
+              # Use the SeaweedFS S3 Route (edge TLS), falling back to the
+              # service URL when the Route host isn't available yet.
+              S3_HOST=$(oc get route seaweedfs-s3 -n {{ .Values.seaweedfs.namespace }} -o jsonpath='{.spec.host}' 2>/dev/null || true)
+              if [ -n "$S3_HOST" ]; then
+                S3_URL="https://$S3_HOST"
+              else
+                S3_URL="http://seaweedfs.{{ .Values.seaweedfs.namespace }}.svc.cluster.local:8333"
+              fi
               oc create secret generic {{ .Values.mlflow.s3SecretName }} -n {{ .Values.mlflow.namespace }} "$@" \
                 --from-literal=AWS_DEFAULT_REGION={{ .Values.seaweedfs.region }} \
-                --from-literal=MLFLOW_S3_ENDPOINT_URL=http://seaweedfs.{{ .Values.seaweedfs.namespace }}.svc.cluster.local:8333 \
+                --from-literal=MLFLOW_S3_ENDPOINT_URL="$S3_URL" \
                 --dry-run=client -o yaml | oc apply -f -
-              echo "created {{ .Values.mlflow.s3SecretName }} from seaweedfs-secret"
+              echo "created {{ .Values.mlflow.s3SecretName }} from seaweedfs-secret (endpoint $S3_URL)"
