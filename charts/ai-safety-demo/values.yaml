@@ -72,6 +72,10 @@ rhoai:
     components:
       aipipelines: Managed
       kserve: Managed
+      # The dashboard provides the Evaluations UI and the console's "OpenShift AI"
+      # menu entry (via a ConsoleLink). Name it explicitly: if the DSC is created
+      # from the chart's minimal patch, unnamed components default to Removed.
+      dashboard: Managed
       # V1.1 lesson: TrustyAI needs the InferenceServices CRD, so kserve stays Managed even
       # on no-GPU external-model runs. In 3.6 the platform operator is a Platform Orchestrator
       # and KServe/Ray/TrustyAI are independent module operators — do NOT install them by hand.

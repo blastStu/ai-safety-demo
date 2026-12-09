@@ -13,6 +13,9 @@ rules:
   - apiGroups: ["datasciencecluster.opendatahub.io"]
     resources: ["datascienceclusters"]
     verbs: ["get", "patch", "create"]
+  - apiGroups: ["operators.coreos.com"]
+    resources: ["clusterserviceversions", "subscriptions"]
+    verbs: ["get"]
   - apiGroups: ["opendatahub.io"]
     resources: ["odhdashboardconfigs"]
     verbs: ["get", "patch"]
@@ -40,7 +43,7 @@ metadata:
   namespace: {{ .Values.operators.rhoai.namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | quote }}
-    ai-safety-demo/revision: "2"
+    ai-safety-demo/revision: "3"
 data:
   dsc-patch.yaml: |
     apiVersion: datasciencecluster.opendatahub.io/v2
@@ -51,6 +54,8 @@ data:
       components:
         aipipelines:
           managementState: {{ .Values.rhoai.dsc.components.aipipelines }}
+        dashboard:
+          managementState: {{ .Values.rhoai.dsc.components.dashboard }}
         kserve:
           managementState: {{ .Values.rhoai.dsc.components.kserve }}
           rawDeploymentServiceConfig: {{ .Values.rhoai.dsc.components.kserveRawDeploymentServiceConfig }}
@@ -84,7 +89,7 @@ metadata:
     # and avoids Job.spec.template immutability failures on later syncs.
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
-    ai-safety-demo/revision: "2"
+    ai-safety-demo/revision: "3"
 spec:
   template:
     spec:
@@ -100,8 +105,15 @@ spec:
             - |
               set -e
               if ! oc get datasciencecluster default-dsc >/dev/null 2>&1; then
-                echo "default-dsc not found — creating from manifests/10-rhoai/dsc-patch.yaml..."
-                oc apply -f /manifests/dsc-patch.yaml
+                # Seed from the operator's own example first: a DSC created from
+                # our minimal patch leaves every unnamed component Removed (no
+                # dashboard, no console link, no workbenches).
+                echo "default-dsc not found — seeding from the operator's example DSC..."
+                CSV=$(oc get subscription rhods-operator -n {{ .Values.operators.rhoai.namespace }} -o jsonpath='{.status.installedCSV}' 2>/dev/null || true)
+                oc get csv "$CSV" -n {{ .Values.operators.rhoai.namespace }} -o jsonpath='{.metadata.annotations.alm-examples}' 2>/dev/null \
+                  | python3 -c 'import sys,json; [print(json.dumps(o)) for o in json.load(sys.stdin) if o.get("kind")=="DataScienceCluster"]' \
+                  | oc apply -f - \
+                  || { echo "WARNING: could not seed the DSC from alm-examples — applying the patch shape instead" >&2; oc apply -f /manifests/dsc-patch.yaml; }
               fi
               echo "Patching DataScienceCluster default-dsc..."
               oc patch datasciencecluster default-dsc --type=merge --patch-file=/manifests/dsc-patch.yaml
