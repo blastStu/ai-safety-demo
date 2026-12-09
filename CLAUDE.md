@@ -84,8 +84,9 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
   by hand. Check `pci-*` labels and `nvidia.com/gpu` allocatable instead.
 - `oc apply --dry-run=server` on a bare cluster will complain about DSC/DSPA/MLflow/TrustyAI + KServe (`InferenceService`/`ServingRuntime`) CRDs until RHOAI CSVs are Succeeded — expected. The chart's Argo CRD gate (`dspa`+`mlflow`+`evalhub`+`trustyai`+`kserve`) handles this; for scripts, finish `02` first.
 - The Dashboard Evaluations page is hidden unless `disableLMEval: false` + `externalModels: true` +
-  `modelCapabilities: true` are set — they are in the patched dashboard config; a browser refresh
-  is enough.
+  `modelCapabilities: true` are set. On 3.6 the `OdhDashboardConfig` is created only after the DSC
+  enables the dashboard, so the chart applies them from a late (wave-6) `patch-dashboard-flags`
+  hook; a browser refresh is enough.
 - **Guardrails (`55-guardrails`)**: it **imports** the operator-shipped default profile (`import_paths` to the mounted `guardrails-all` nemoConfig) rather than vendoring it, so EA2-vs-GA content differences follow the operator. Don't copy the profile into the chart. Patching the operator's *copied* ConfigMap does not stick — it reverts on reconcile. The guardrails service is `https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443` with auth on; the evalhub default SA token authorizes it (SAR is unscoped `get services`).
 - **A DSC created from the chart's minimal patch leaves every unnamed component `Removed`** — including `dashboard` (no console link, no Evaluations UI). The chart now seeds a missing DSC from the operator's `alm-examples` and names `dashboard: Managed`; on an existing cluster patch it and wait for `DashboardReady=True`.
 - **garak-kfp result download needs a trusted `k8s_url`.** The adapter's sidecar reads the Data Connection secret through `k8s_url` in `redteam-api-keys`; `https://kubernetes.default.svc` fails TLS (`x509: certificate signed by unknown authority`). The chart uses the public API URL from `infrastructures.config.openshift.io`. `quick` is not supported by the KFP pipeline (use the `garak` provider for it).
