@@ -131,3 +131,50 @@ spec:
         - name: manifests
           configMap:
             name: dsc-patches
+---
+# The dashboard (and its OdhDashboardConfig) is created by the RHOAI operator
+# after the DSC patch, so the wave-2 job above usually cannot patch the flags.
+# This late hook waits for the config and applies them; without them the
+# Evaluations/LM-eval UI stays hidden. Re-runs every sync; never fails it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: patch-dashboard-flags
+  namespace: {{ .Values.operators.rhoai.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.evalhub | default "6" | quote }}
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
+    ai-safety-demo/revision: "3"
+spec:
+  template:
+    spec:
+      serviceAccountName: default
+      restartPolicy: OnFailure
+      containers:
+        - name: patch-flags
+          image: {{ .Values.cli.image }}
+          imagePullPolicy: {{ .Values.cli.imagePullPolicy }}
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -e
+              for i in $(seq 1 90); do
+                if oc get odhdashboardconfig odh-dashboard-config -n redhat-ods-applications >/dev/null 2>&1; then
+                  oc patch odhdashboardconfig odh-dashboard-config -n redhat-ods-applications \
+                    --type=merge --patch-file=/manifests/odhdashboardconfig-patch.yaml
+                  echo "Patched dashboard flags"
+                  exit 0
+                fi
+                echo "waiting for OdhDashboardConfig..."
+                sleep 10
+              done
+              echo "WARNING: OdhDashboardConfig not present yet — next sync retries" >&2
+              exit 0
+          volumeMounts:
+            - name: manifests
+              mountPath: /manifests
+      volumes:
+        - name: manifests
+          configMap:
+            name: dsc-patches
