@@ -305,6 +305,19 @@ spec:
                 echo "WARNING: could not mint a token — skipping redteam-api-keys; next sync retries" >&2
                 exit 0
               fi
+              # garak-kfp's adapter pod runs with automountServiceAccountToken=false
+              # and no KUBERNETES_SERVICE_HOST, so it cannot read the Data Connection
+              # secret through the K8s API. The provider's supported fallback is to
+              # read S3 keys from the model auth secret — carry them here.
+              S3ARGS=""
+              if oc get secret seaweedfs-evalhub-credentials -n {{ .Values.evalhub.namespace }} >/dev/null 2>&1; then
+                for k in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_S3_ENDPOINT AWS_S3_BUCKET AWS_DEFAULT_REGION; do
+                  v=$(oc get secret seaweedfs-evalhub-credentials -n {{ .Values.evalhub.namespace }} -o jsonpath="{.data.${k}}" 2>/dev/null | base64 -d)
+                  [ -n "$v" ] && S3ARGS="$S3ARGS --from-literal=${k}=${v}"
+                done
+              else
+                echo "WARNING: seaweedfs-evalhub-credentials missing — garak-kfp result download may fail" >&2
+              fi
               oc create secret generic redteam-api-keys -n {{ .Values.evalhub.namespace }} \
                 --from-literal=api-key="$TOK" \
                 --from-literal=TARGET_API_KEY="$TOK" \
@@ -314,6 +327,7 @@ spec:
                 --from-literal=ATTACKER_API_KEY="$TOK" \
                 --from-literal=k8s_url="https://kubernetes.default.svc" \
                 --from-literal=k8s_sa_token="" \
+                $S3ARGS \
                 --dry-run=client -o yaml | oc apply -f -
               echo "redteam-api-keys created"
 {{- end }}
