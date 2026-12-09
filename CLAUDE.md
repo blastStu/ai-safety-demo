@@ -83,7 +83,8 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
   toleration / ClusterPolicy extraction are already wired (scripts + chart) — don't re-add them
   by hand. Check `pci-*` labels and `nvidia.com/gpu` allocatable instead.
 - `oc apply --dry-run=server` on a bare cluster will complain about DSC/DSPA/MLflow/TrustyAI + KServe (`InferenceService`/`ServingRuntime`) CRDs until RHOAI CSVs are Succeeded — expected. The chart's Argo CRD gate (`dspa`+`mlflow`+`evalhub`+`trustyai`+`kserve`) handles this; for scripts, finish `02` first.
-- The Dashboard Evaluations page is hidden unless `disableLMEval: false` + `externalModels: true` +
+- **Qwen3 thinks by default** and shares `max_tokens` with its answer, so garak records truncated reasoning and the judge grades that. The configs disable it (`model_parameters.extra_body.chat_template_kwargs.enable_thinking: false`, same on the judge) and use `MulticlassJudge.response_schema`; structured output does not flip the thinking flag, so keep both. If guarded responses still show a thinking preamble, NeMo is dropping the kwarg — disable thinking at vLLM instead.
+- **The Dashboard Evaluations page is hidden unless `disableLMEval: false` + `externalModels: true` +
   `modelCapabilities: true` are set. On 3.6 the `OdhDashboardConfig` is created only after the DSC
   enables the dashboard, so the chart applies them from a late (wave-6) `patch-dashboard-flags`
   hook; a browser refresh is enough.

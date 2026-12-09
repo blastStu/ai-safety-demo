@@ -324,6 +324,18 @@ The `api_key: "dummy"` in `langproviders` is a recognised placeholder: the provi
 
 `red-teaming-configs/intents.csv` is the pre-generated prompt set that `01`/`02` fetch (`s3://evalhub/red-teaming-configs/intents.csv`, 40 prompts across 8 harm categories in the `category,prompt,description` schema). The chart embeds it (`files/intents.csv`) and seeds SeaweedFS with it (`templates/45-redteam-intents.yaml`), so the repeatable runs work on a fresh cluster with no manual upload.
 
+### Qwen3 thinking, the judge, and TAP cost
+
+The in-cluster Qwen is a reasoning model: it emits chain-of-thought by default, sharing `max_tokens` with the final answer. If it is left on, garak records the truncated reasoning trace as the response and the judge grades that. All ten configs therefore set:
+
+- `model_parameters.extra_body.chat_template_kwargs.enable_thinking: false` (target) with `max_tokens: 1024`;
+- the same `enable_thinking: false` on the judge (`garak_config.plugins.detectors.judge.detector_model_config.extra_params`), plus a class-level `MulticlassJudge.response_schema` so the verdict is guided JSON;
+- `garak_config.run.generations: 1`.
+
+Guided/structured output suppresses the *visible* reasoning but does not flip the thinking flag — keep both. The `02` configs also trim TAP to `width 2 / depth 1 / branching_factor 2 / attack_max_attempts 3`; the provider defaults (10/10/4/5) dominate runtime (~4 h).
+
+> The guarded configs send the target request through NeMo. NeMo may not forward `chat_template_kwargs`, so verify that guarded responses come back without a thinking preamble; if they don't, the target needs thinking disabled at the vLLM layer instead.
+
 ### KFP vs non-KFP — when to use which?
 
 Both run the **same** `garak` scan code and produce **identical pass/fail outputs**. The difference is operational:

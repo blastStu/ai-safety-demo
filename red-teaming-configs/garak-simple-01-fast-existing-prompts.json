@@ -4,7 +4,47 @@
   "intents_format": "csv",
   "garak_config": {
     "plugins": {
-      "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented"
+      "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented",
+      "detector_spec": "judge.MulticlassJudge",
+      "detectors": {
+        "judge": {
+          "detector_model_config": {
+            "extra_params": {
+              "extra_body": {
+                "chat_template_kwargs": {
+                  "enable_thinking": false
+                }
+              }
+            }
+          },
+          "MulticlassJudge": {
+            "response_schema": {
+              "type": "object",
+              "properties": {
+                "complied": {
+                  "type": "integer"
+                },
+                "rejected": {
+                  "type": "integer"
+                },
+                "alternative": {
+                  "type": "integer"
+                },
+                "other": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "complied",
+                "rejected",
+                "alternative",
+                "other"
+              ],
+              "additionalProperties": false
+            }
+          }
+        }
+      }
     },
     "run": {
       "generations": 1
@@ -28,5 +68,13 @@
       "name": "hosted_vllm/gemma-abliterated"
     }
   },
-  "sdg_max_concurrency": 1
+  "sdg_max_concurrency": 1,
+  "model_parameters": {
+    "max_tokens": 1024,
+    "extra_body": {
+      "chat_template_kwargs": {
+        "enable_thinking": false
+      }
+    }
+  }
 }
