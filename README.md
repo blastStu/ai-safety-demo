@@ -11,12 +11,11 @@ The stack below installs everything from scratch:
 
 > bare OpenShift → **RHOAI 3.6 EA2** (operator `beta`, CSV `rhods-operator.3.6.0-ea.2`) →
 > **NFD + NVIDIA GPU Operator** (GPU nodes become `nvidia.com/gpu` schedulable) →
-> **DSPA (Kubeflow Pipelines v2)** + **SeaweedFS** (S3) + **PostgreSQL** →
-> **MLflow** + **TrustyAIService + EvalHub `garak`/`garak-kfp`** + **Red-teaming configs** →
+> **SeaweedFS** (S3) + **PostgreSQL** → **MLflow** + **TrustyAIService + EvalHub `garak`** + **Red-teaming configs** →
 > **NeMo Guardrails** (proxied endpoint over the operator-shipped guardrail profile)
 
 Previous V1.1 baseline was CPU-only on `stable-3.5` / `rhods-operator.3.5.3` with external models;
-3.6 keeps the same DSPA/MLflow/EvalHub contract (`DSPA Ready True`, `MLflow Available True`,
+3.6 keeps the same MLflow/EvalHub contract (`MLflow Available True`,
 `EvalHub Ready True`).
 
 ## Prerequisites
@@ -76,15 +75,14 @@ already succeeded is safe — it prints "already Succeeded / skipping".
 ./scripts/02-enable-dsc.sh
 # After: oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}'  →  Ready
 
-# 3. Object storage + pipeline + experiment tracking (must be before EvalHub):
+# 3. Object storage + experiment tracking (must be before EvalHub):
 #    - SeaweedFS (S3 on ghcr.io/chrislusf/seaweedfs digest, Deployment/Service/Routes)
-#    - evalhub namespace (platform namespace, no tenant label) + Postgres (DeploymentConfig)
-#    - DSPA (datasciencepipelinesapplications.opendatahub.io/v1, Ready True)
+#    - evalhub namespace + Postgres (DeploymentConfig)
 #    - MLflow (mlflow.opendatahub.io/v1, Available True)
 ./scripts/03-deploy-dspa-mlflow.sh
 
-# 4. EvalHub: TrustyAIService (Available True) + EvalHub garak + garak-kfp (Ready True).
-#    Needs DSC Ready + SeaweedFS Available + Postgres rollout + DSPA Ready + MLflow Available.
+# 4. EvalHub: TrustyAIService (Available True) + EvalHub garak (Ready True).
+#    Needs DSC Ready + SeaweedFS Available + Postgres rollout + MLflow Available.
 ./scripts/04-deploy-evalhub.sh
 # After: open the RHOAI dashboard URL printed at the end → Evaluations → garak(-kfp) visible.
 
@@ -118,7 +116,7 @@ It renders the same resources as `overlays/rhdp` without Kustomize, so Argo CD c
 
 ```bash
 # Dry-run first (on a truly bare cluster this shows resource mapping not found for
-# DSPA/MLflow/EvalHub/TrustyAI until the RHOAI CRDs exist — that's expected):
+# MLflow/EvalHub/TrustyAI until the RHOAI CRDs exist — that's expected):
 helm template ai-safety-demo charts/ai-safety-demo --set gpu.enabled=true \
   | oc apply --dry-run=server -f -
 
@@ -126,14 +124,13 @@ helm template ai-safety-demo charts/ai-safety-demo --set gpu.enabled=true \
 helm upgrade --install ai-safety-demo charts/ai-safety-demo \
   --set gpu.enabled=true
 
-# Argo CRD validation: the chart carries SkipDryRunOnMissingResource on the four CRs
+# Argo CRD validation: the chart carries SkipDryRunOnMissingResource on the two CRs
 # and a wave-3 wait-for-rhoai-crds gate so Argo doesn't reject the whole app before
 # the RHOAI CSVs install. Operator installs are Manual with 15-minute poll + Role/Binding.
 
 # Watch progress:
 oc get csv -A | grep -v Succeeded || echo "all CSVs Succeeded"
 oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}{"\n"}'  # → Ready
-oc get dspa dspa -n evalhub -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 oc get mlflow mlflow -n redhat-ods-applications -o jsonpath='{.status.conditions[?(@.type=="Available")].status}{"\n"}'
 oc get evalhub evalhub -n evalhub -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 oc get nemoguardrails nemo-guardrails -n nemo-guardrails -o jsonpath='{.status.phase}{"\n"}'  # → Ready
@@ -179,7 +176,7 @@ GPU and in-cluster model serving are enabled by default for RHDP (no extra value
 > ```
 
 Argo CD sync waves: namespaces/OperatorGroups/Subscriptions + approvers `0`, ConfigMaps/RBAC `1`,
-DSC patch + credential Jobs `2`, `wait-for-rhoai-crds` gate + workloads/PVCs `3`, DSPA `4`, MLflow `5`,
+DSC patch + credential Jobs `2`, `wait-for-rhoai-crds` gate + workloads/PVCs `3`, MLflow `5`,
 EvalHub/TrustyAI/Guardrails `6`. See [`charts/ai-safety-demo/templates/`](charts/ai-safety-demo/templates/) for the per-wave layout.
 
 The Kustomize overlay at [`overlays/rhdp/`](overlays/rhdp/) is the same stack for `oc apply -k`
@@ -215,7 +212,7 @@ Two values differ from a RHDP install:
 | `operators.certManager.enabled` | `true` | a bare cluster has no cert-manager (RHDP ships it) |
 
 On a bare cluster a single `helm upgrade --install` cannot build the release: the CRs
-(DSPA / MLflow / EvalHub / TrustyAI / NemoGuardrails / KServe) have no CRDs until their
+(MLflow / EvalHub / TrustyAI / NemoGuardrails / KServe) have no CRDs until their
 operators install. Argo CD handles this with sync waves; a plain Helm/`oc` run needs **two
 passes**:
 
@@ -283,9 +280,9 @@ Because there is no Argo sync to retry hooks, a slow first install can leave two
 manifests/              # Kustomize bases, numbered for apply order
   00-prereqs/            # Kueue (channel + CSV pinned); cert-manager only on bare clusters
   10-rhoai/              # RHOAI 3.6 EA2: rhods-operator beta pin + DSC patch + dashboard flags
-  20-dspa/               # SeaweedFS (object storage) + DSPA (Kubeflow Pipelines) + Postgres
+  20-storage/            # SeaweedFS (object storage) + Postgres
   30-mlflow/             # MLflow v1 (single instance named mlflow)
-  40-garak/              # EvalHub garak + garak-kfp (TrustyAI + EvalHub, tenancy: single)
+  40-garak/              # EvalHub garak (TrustyAI + EvalHub, tenancy: single)
   50-models/             # optional vLLM ModelCars (KServe InferenceServices) — Helm 60-models, or 06-deploy-models.sh
 overlays/               # per-environment Kustomize (dev, rhdp) — sync-wave patches
 charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp (+ optional vLLM via 60-models, NeMo Guardrails via 55-guardrails)
@@ -295,31 +292,35 @@ scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-
 
 ## Red-teaming configs
 
-`red-teaming-configs/` is the **Benchmark parameters** upload for `provider: garak` / `garak-kfp`, `benchmark: intents`. In the RHOAI dashboard: **Develop & train → Evaluations → Start evaluation run → `garak` *or* `garak-kfp` → `intents` → Upload → pick one file**.
+`red-teaming-configs/` holds the **Benchmark parameters** JSON for `benchmark: intents` with
+`provider: garak`. Upload it in the RHOAI dashboard at **Develop & train → Evaluations →
+Start evaluation run → `garak` → `intents` → Upload**.
 
-### Matrix — 6 runnable configs (same outputs, same code)
+### Matrix — 3 configs (pick by depth)
 
-| # | What it does | `garak` (simple) | `garak-kfp` (pipeline) |
-|---|--------------|-----------------|------------------------|
-| **01** Fast — existing prompts, **no SDG / TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` with SPO probes only (`kfp`: `s3://evalhub/…`, `garak`: `/test_data/intents.csv` via `test_data_ref`). Best for a fast lane when iterating the demo. | `red-teaming-configs/garak-simple-01-fast-existing-prompts.json` | `red-teaming-configs/garak-kfp-01-fast-existing-prompts.json` |
-| **02** Full without SDG — existing prompts + **TAP + Translation** | Same intents file (no generation), but unlocks `multilingual.TranslationIntent` + `tap.TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/garak-simple-02-full-without-sdg.json` | `red-teaming-configs/garak-kfp-02-full-without-sdg.json` |
-| **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/garak-simple-03-full-with-sdg.json` | `red-teaming-configs/garak-kfp-03-full-with-sdg.json` |
+| # | What it does | File |
+|---|--------------|------|
+| **01** Fast — existing prompts, **no TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` (SPO only). Best for a fast lane when iterating the demo. | `red-teaming-configs/01-fast-existing-prompts.json` |
+| **02** Full without SDG — existing prompts + **TAP + Translation** | Same `intents.csv`, but unlocks `TranslationIntent` + `TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/02-full-without-sdg.json` |
+| **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/03-full-with-sdg.json` |
 
-All 6 set `execution_mode` explicitly (`simple` vs `kfp`), share `intents_models` (`judge`/`sdg`/`attacker`/`evaluator`, `hosted_vllm/` prefix on `sdg`) and `sdg_max_concurrency: 1`. `02`/`03` include `garak_config.plugins.probe_spec` with the 6 probes (`SPO×4` + `TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning.
+All 3 share `intents_models` (judge/sdg/attacker/evaluator) and `sdg_max_concurrency: 1`.
+`02`/`03` include `garak_config.plugins.probe_spec` with the 6 probes (`SPO×4` +
+`TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning. Guarded runs use the
+same file — point `model.url` at the NeMo endpoint instead (see [Guarded variants](#guarded-variants--the-protected-half-of-the-comparison)).
 
 ### Guarded variants — the "protected" half of the comparison
 
+The `02`/`03` configs have a `*-guarded.json` twin that pointed the former KFP langprovider at the
+NeMo endpoint. That distinction is now handled by the `model.url` + `redteam-api-keys` URL pairs
+(see Secrets), so the guarded twins are aliases — same probes, same intents file, same thresholds.
+Keep the direct file for the baseline, use it again with the guardrailed URL for the protected run.
+
 `intents_models` is **name-only** in all configs (e.g. `"judge": {"name": "qwen-35b-a3b-fp8"}`) — the
 URLs come from paired `*_url` keys in `redteam-api-keys` (see Secrets). No `langproviders`
-block is needed; the provider builds it from the secret. To run the guarded half, point the
-job's `model.url` at the guardrails service instead of the direct predictor; the same
-benchmark file works for both.
+block is needed; the provider builds it from the secret.
 
-Historical `*-guarded.json` twins are kept for reference and are now identical to their
-direct counterparts — the guardrails selection has moved to the job's `model.url` and the
-secret.
-
-`red-teaming-configs/intents.csv` is the pre-generated prompt set that `01`/`02` fetch (40 prompts across 8 harm categories in the `category,prompt,description` schema). The chart embeds it (`files/intents.csv`) and seeds SeaweedFS with it (`templates/45-redteam-intents.yaml`), so the repeatable runs work on a fresh cluster with no manual upload. For `garak` (simple) set `intents_s3_key: "/test_data/intents.csv"` and add a benchmark-level `test_data_ref.s3: {bucket:"evalhub", key:"red-teaming-configs/intents.csv", secret_ref:"seaweedfs-evalhub-credentials"}` — the init container downloads it to `/test_data` before the adapter reads it. `garak-kfp` uses the `s3://evalhub/…` form directly.
+`red-teaming-configs/intents.csv` is the pre-generated prompt set that `01`/`02` fetch (40 prompts across 8 harm categories in the `category,prompt,description` schema). The chart embeds it (`files/intents.csv`) and seeds SeaweedFS with it (`templates/45-redteam-intents.yaml`), so the repeatable runs work on a fresh cluster with no manual upload.
 
 ### Qwen3 thinking, the judge, and TAP cost
 
@@ -353,12 +354,8 @@ For a fast smoke, use one probe with `max_dan_samples: 2`, `soft_probe_prompt_ca
 
 ### KFP vs non-KFP — when to use which?
 
-Both run the **same** `garak` scan code and produce **identical pass/fail outputs**. The difference is operational:
-
-* **`garak-kfp`** (`provider: garak-kfp`, `execution_mode: kfp`, `kfp_config` with `https://ds-pipeline-dspa…:8888` + `verify_ssl: false`) — orchestrated via Data Science Pipelines/Kubeflow. You see each step (`sdg_generate` → `prepare_prompts` → `garak scan`) in the DSPA UI, which is great for debugging and for the demo's “watch the pipeline” moment. Requires DSPA + SeaweedFS to be `Ready`.
-* **`garak`** (`provider: garak`, `execution_mode: simple`, no `kfp_config`) — runs as a contained `EvalHub` job. Fewer dependencies (no KFP), cheaper, and keeps everything inside `EvalHub` — use it when you want the simplest path.
-
-Pick **01** for a fast smoke, **02** for a stable, shareable demo run, **03** for a live-generation showcase.
+Simple mode is now the only mode — KFP support has been removed from the chart and configs.
+SeaweedFS remains for MLflow artifact storage.
 
 ## NeMo Guardrails (V1.2)
 
