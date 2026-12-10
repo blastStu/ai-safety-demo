@@ -98,7 +98,6 @@ evalhub:
   tenancy: single
   providers:
     - garak
-    - garak-kfp
   collections:
     - safety-and-fairness-v1
   database:
@@ -128,21 +127,6 @@ seaweedfs:
   credentials:
     accessKey: THEACCESSKEY
     secretKey: THESECRETKEY
-
-dspa:
-  name: dspa
-  namespace: evalhub
-  apiServer:
-    deploy: true
-  mariaDB:
-    deploy: true
-    username: mlpipeline
-    pipelineDBName: mlpipeline
-  objectStorage:
-    # Defaults to the SeaweedFS bucket when empty.
-    bucket: ""
-    scheme: http
-    credentialsSecret: seaweedfs-evalhub-credentials
 
 postgres:
   namespace: evalhub
@@ -215,7 +199,6 @@ syncWaves:
   # Gate that waits for the DSPA/MLflow/EvalHub/TrustyAI CRDs before the CR waves.
   crds: "3"
   workloads: "3"
-  dspa: "4"
   # MLflow RBAC must exist before the credential hook; the hook before the MLflow CR.
   mlflowPrereqs: "3"
   mlflowCredentials: "4"

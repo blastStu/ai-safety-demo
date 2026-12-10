@@ -178,7 +178,7 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "update", "patch"]
-    resourceNames: ["{{ .Values.dspa.objectStorage.credentialsSecret }}"]
+    resourceNames: ["seaweedfs-evalhub-credentials"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -196,8 +196,7 @@ roleRef:
   name: create-seaweedfs-credentials
   apiGroup: rbac.authorization.k8s.io
 ---
-# Copies SeaweedFS S3 credentials into the evalhub namespace where DSPA
-# (s3CredentialsSecret) and the garak-kfp pipeline steps both mount them.
+# Copies SeaweedFS S3 credentials into the evalhub namespace for result download.
 # Reads the source Secret rather than interpolating values, so credentials are never
 # pasted into a shell argument (no quoting/injection hazard) and all 5 keys stay in sync.
 # Sync hook (not a PreSync hook): runs in its wave after the wave-0 Secret/RBAC exist.
@@ -232,6 +231,6 @@ spec:
                 [ -n "$v" ] || { echo "missing $k in seaweedfs-secret" >&2; exit 1; }
                 set -- "$@" --from-literal="${k}=${v}"
               done
-              oc create secret generic {{ .Values.dspa.objectStorage.credentialsSecret }} -n {{ .Values.evalhub.namespace }} "$@" \
+              oc create secret generic seaweedfs-evalhub-credentials -n {{ .Values.evalhub.namespace }} "$@" \
                 --dry-run=client -o yaml | oc apply -f -
-              echo "created {{ .Values.dspa.objectStorage.credentialsSecret }} in {{ .Values.evalhub.namespace }}"
+              echo "created seaweedfs-evalhub-credentials in {{ .Values.evalhub.namespace }}"

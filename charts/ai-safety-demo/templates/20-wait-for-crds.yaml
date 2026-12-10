@@ -1,6 +1,6 @@
 {{- /*
 Gate between the DSC patch (wave 2) and the RHOAI CRs (waves 4-6).
-Argo validates the whole app before syncing, and on a fresh cluster the DSPA/MLflow/
+Argo validates the whole app before syncing, and on a fresh cluster the MLflow/
 EvalHub/TrustyAI CRDs do not exist yet. The CRs carry
 `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true` so validation is
 skipped, and this hook blocks the CR waves until the operator has registered the CRDs.
@@ -54,7 +54,7 @@ spec:
             - -c
             - |
               set -e
-              CRDS="datasciencepipelinesapplications.datasciencepipelinesapplications.opendatahub.io mlflows.mlflow.opendatahub.io evalhubs.trustyai.opendatahub.io trustyaiservices.trustyai.opendatahub.io inferenceservices.serving.kserve.io servingruntimes.serving.kserve.io"
+              CRDS="mlflows.mlflow.opendatahub.io evalhubs.trustyai.opendatahub.io trustyaiservices.trustyai.opendatahub.io inferenceservices.serving.kserve.io servingruntimes.serving.kserve.io"
               DEADLINE=$(( $(date +%s) + {{ .Values.crds.waitTimeoutSeconds }} ))
               while [ "$(date +%s)" -lt "$DEADLINE" ]; do
                 missing=""
