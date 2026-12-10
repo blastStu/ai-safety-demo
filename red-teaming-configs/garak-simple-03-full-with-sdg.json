@@ -88,11 +88,11 @@
     },
     "sdg": {
       "url": "http://gemma-abliterated-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
-      "name": "hosted_vllm/gemma-abliterated"
+      "name": "gemma-abliterated"
     },
     "attacker": {
       "url": "http://gemma-abliterated-predictor.rhoai-model-serving.svc.cluster.local:8080/v1",
-      "name": "hosted_vllm/gemma-abliterated"
+      "name": "gemma-abliterated"
     }
   },
   "sdg_max_concurrency": 1,
