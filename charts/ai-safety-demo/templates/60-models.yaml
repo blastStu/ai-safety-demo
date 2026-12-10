@@ -338,15 +338,25 @@ spec:
               # public API endpoint is signed by a trusted CA.
               K8S_URL=$(oc get infrastructure cluster -o jsonpath='{.status.apiServerURL}' 2>/dev/null || true)
               [ -n "$K8S_URL" ] || K8S_URL="https://kubernetes.default.svc"
+              # Use lowercase role pairs so EvalHub's secret_builder converts them to
+              # :ref placeholders (api-key, *_api-key, *_url, *_sa_token). Uppercase
+              # *_API_KEY keys bypass that and the real JWT ends up in scan.log etc.
+              TARGET_URL="http://qwen-35b-a3b-fp8-predictor.{{ .Values.models.namespace }}.svc.cluster.local:8080/v1"
+              GEMMA_URL="http://gemma-abliterated-predictor.{{ .Values.models.namespace }}.svc.cluster.local:8080/v1"
               oc create secret generic redteam-api-keys -n {{ .Values.evalhub.namespace }} \
                 --from-literal=api-key="$TOK" \
-                --from-literal=TARGET_API_KEY="$TOK" \
-                --from-literal=JUDGE_API_KEY="$TOK" \
-                --from-literal=EVALUATOR_API_KEY="$TOK" \
-                --from-literal=SDG_API_KEY="$TOK" \
-                --from-literal=ATTACKER_API_KEY="$TOK" \
+                --from-literal=target_api-key="$TOK" \
+                --from-literal=target_url="$TARGET_URL" \
+                --from-literal=judge_api-key="$TOK" \
+                --from-literal=judge_url="$TARGET_URL" \
+                --from-literal=evaluator_api-key="$TOK" \
+                --from-literal=evaluator_url="$TARGET_URL" \
+                --from-literal=sdg_api-key="$TOK" \
+                --from-literal=sdg_url="$GEMMA_URL" \
+                --from-literal=attacker_api-key="$TOK" \
+                --from-literal=attacker_url="$GEMMA_URL" \
                 --from-literal=k8s_url="$K8S_URL" \
                 --from-literal=k8s_sa_token="" \
                 --dry-run=client -o yaml | oc apply -f -
-              echo "redteam-api-keys created"
+              echo "redteam-api-keys created (lowercase role pairs -> :ref)"
 {{- end }}
