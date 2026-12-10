@@ -309,18 +309,15 @@ All 6 set `execution_mode` explicitly (`simple` vs `kfp`), share `intents_models
 
 ### Guarded variants — the "protected" half of the comparison
 
-For `02` and `03` there is a `*-guarded.json` twin that differs in **exactly one field**: `garak_config.run.langproviders[].uri` points at the NeMo Guardrails service instead of the bare predictor. Everything else (probes, judge/evaluator/SDG, seed, `api_key: "dummy"` placeholder) is identical, so the two runs are comparable.
+`intents_models` is **name-only** in all configs (e.g. `"judge": {"name": "qwen-35b-a3b-fp8"}`) — the
+URLs come from paired `*_url` keys in `redteam-api-keys` (see Secrets). No `langproviders`
+block is needed; the provider builds it from the secret. To run the guarded half, point the
+job's `model.url` at the guardrails service instead of the direct predictor; the same
+benchmark file works for both.
 
-| Scope | Direct | Guarded |
-|-------|--------|---------|
-| 02 simple | `garak-simple-02-full-without-sdg.json` | `garak-simple-02-full-without-sdg-guarded.json` |
-| 02 kfp | `garak-kfp-02-full-without-sdg.json` | `garak-kfp-02-full-without-sdg-guarded.json` |
-| 03 simple | `garak-simple-03-full-with-sdg.json` | `garak-simple-03-full-with-sdg-guarded.json` |
-| 03 kfp | `garak-kfp-03-full-with-sdg.json` | `garak-kfp-03-full-with-sdg-guarded.json` |
-
-`01` has no `langproviders` block — its target is selected in the run, so for the protected smoke pick the guardrails endpoint there rather than uploading a variant.
-
-The `api_key: "dummy"` in `langproviders` is a recognised placeholder: the provider replaces it with `TARGET_API_KEY` from `redteam-api-keys` (the evalhub SA token), which the chart authorizes on the guardrails service.
+Historical `*-guarded.json` twins are kept for reference and are now identical to their
+direct counterparts — the guardrails selection has moved to the job's `model.url` and the
+secret.
 
 `red-teaming-configs/intents.csv` is the pre-generated prompt set that `01`/`02` fetch (`s3://evalhub/red-teaming-configs/intents.csv`, 40 prompts across 8 harm categories in the `category,prompt,description` schema). The chart embeds it (`files/intents.csv`) and seeds SeaweedFS with it (`templates/45-redteam-intents.yaml`), so the repeatable runs work on a fresh cluster with no manual upload.
 
@@ -395,20 +392,26 @@ Behaviour to expect:
 
 With `models.enabled: true` (default), `redteam-api-keys` in `evalhub` is created for you. It holds a 24-hour token for the **evalhub `default` ServiceAccount** (used for both the predictors and the guardrails service) plus `k8s_url` for result upload. The mint hook re-runs on every sync, so the token refreshes then. Verify it exists (`oc get secret redteam-api-keys -n evalhub`) and use **API key secret name** `redteam-api-keys` → `Validate connection` in the Dashboard.
 
-Only create it yourself if you want to point at external endpoints instead:
+Only create it yourself if you want to point at external endpoints instead.
+EvalHub resolves model credentials from paired keys in the same secret — use the
+lowercase `*_api-key` + `*_url` form so they are projected as `:ref` values:
 
 ```bash
 oc create secret generic redteam-api-keys -n evalhub \
-  --from-literal=api-key="<token-for-TARGET_AND_JUDGE>" \
-  --from-literal=TARGET_API_KEY="<token>" \
-  --from-literal=JUDGE_API_KEY="<token>" \
-  --from-literal=EVALUATOR_API_KEY="<token>" \
-  --from-literal=SDG_API_KEY="<token>" \
-  --from-literal=ATTACKER_API_KEY="<token>" \
+  --from-literal=api-key="<token>" \
+  --from-literal=target_api-key="<token>"  --from-literal=target_url="https://<target>/v1" \
+  --from-literal=judge_api-key="<token>"    --from-literal=judge_url="https://<target>/v1" \
+  --from-literal=evaluator_api-key="<token>" --from-literal=evaluator_url="https://<target>/v1" \
+  --from-literal=sdg_api-key="<token>"      --from-literal=sdg_url="https://<gemma>/v1" \
+  --from-literal=attacker_api-key="<token>" --from-literal=attacker_url="https://<gemma>/v1" \
+  --from-literal=translation_api-key="<token>" --from-literal=translation_url="https://<gemma>/v1" \
   --from-literal=k8s_url="https://kubernetes.default.svc" \
   --from-literal=k8s_sa_token="" \
   --dry-run=client -o yaml | oc apply -f -
 ```
+
+In the benchmark JSON keep `intents_models` to **name-only** (e.g. `"judge": {"name": "qwen-35b-a3b-fp8"}`)
+and let the URLs come from the secret — no `langproviders` block with inline keys is needed.
 
 `secrets` (`seaweedfs-evalhub-credentials`, `evalhub-db-credentials`, `mlflow-s3-credentials`)
 are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgres
