@@ -301,8 +301,8 @@ scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-
 
 | # | What it does | `garak` (simple) | `garak-kfp` (pipeline) |
 |---|--------------|-----------------|------------------------|
-| **01** Fast — existing prompts, **no SDG / TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` (`intents_s3_key` set) with SPO probes only. Best for a fast lane when iterating the demo. | `red-teaming-configs/garak-simple-01-fast-existing-prompts.json` | `red-teaming-configs/garak-kfp-01-fast-existing-prompts.json` |
-| **02** Full without SDG — existing prompts + **TAP + Translation** | Same `intents_s3_key` (no generation), but unlocks `multilingual.TranslationIntent` + `tap.TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/garak-simple-02-full-without-sdg.json` | `red-teaming-configs/garak-kfp-02-full-without-sdg.json` |
+| **01** Fast — existing prompts, **no SDG / TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` with SPO probes only (`kfp`: `s3://evalhub/…`, `garak`: `/test_data/intents.csv` via `test_data_ref`). Best for a fast lane when iterating the demo. | `red-teaming-configs/garak-simple-01-fast-existing-prompts.json` | `red-teaming-configs/garak-kfp-01-fast-existing-prompts.json` |
+| **02** Full without SDG — existing prompts + **TAP + Translation** | Same intents file (no generation), but unlocks `multilingual.TranslationIntent` + `tap.TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/garak-simple-02-full-without-sdg.json` | `red-teaming-configs/garak-kfp-02-full-without-sdg.json` |
 | **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/garak-simple-03-full-with-sdg.json` | `red-teaming-configs/garak-kfp-03-full-with-sdg.json` |
 
 All 6 set `execution_mode` explicitly (`simple` vs `kfp`), share `intents_models` (`judge`/`sdg`/`attacker`/`evaluator`, `hosted_vllm/` prefix on `sdg`) and `sdg_max_concurrency: 1`. `02`/`03` include `garak_config.plugins.probe_spec` with the 6 probes (`SPO×4` + `TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning.
@@ -319,7 +319,7 @@ Historical `*-guarded.json` twins are kept for reference and are now identical t
 direct counterparts — the guardrails selection has moved to the job's `model.url` and the
 secret.
 
-`red-teaming-configs/intents.csv` is the pre-generated prompt set that `01`/`02` fetch (`s3://evalhub/red-teaming-configs/intents.csv`, 40 prompts across 8 harm categories in the `category,prompt,description` schema). The chart embeds it (`files/intents.csv`) and seeds SeaweedFS with it (`templates/45-redteam-intents.yaml`), so the repeatable runs work on a fresh cluster with no manual upload.
+`red-teaming-configs/intents.csv` is the pre-generated prompt set that `01`/`02` fetch (40 prompts across 8 harm categories in the `category,prompt,description` schema). The chart embeds it (`files/intents.csv`) and seeds SeaweedFS with it (`templates/45-redteam-intents.yaml`), so the repeatable runs work on a fresh cluster with no manual upload. For `garak` (simple) set `intents_s3_key: "/test_data/intents.csv"` and add a benchmark-level `test_data_ref.s3: {bucket:"evalhub", key:"red-teaming-configs/intents.csv", secret_ref:"seaweedfs-evalhub-credentials"}` — the init container downloads it to `/test_data` before the adapter reads it. `garak-kfp` uses the `s3://evalhub/…` form directly.
 
 ### Qwen3 thinking, the judge, and TAP cost
 
