@@ -209,7 +209,6 @@ spec:
                 echo "WARNING: mlflow pod not found — artifacts NOT seeded, databases NOT restored; next sync retries" >&2
                 exit 0
               fi
-              rm -rf /tmp/seed/artifacts/.payload.tar.gz.tmp || true
               oc cp /tmp/seed/artifacts "$MLN/$MPOD":/tmp/seed-artifacts || {
                 echo "WARNING: oc cp into mlflow pod failed — artifacts NOT seeded, databases NOT restored; next sync retries" >&2
                 exit 0
@@ -224,8 +223,14 @@ spec:
               echo "databases restored"
 
               echo "=== restarting mlflow + evalhub"
-              oc rollout restart deployment/mlflow -n "$MLN" || echo "WARNING: mlflow restart failed" >&2
-              oc rollout restart deployment/evalhub -n "$NS" || echo "WARNING: evalhub restart failed" >&2
+              oc rollout restart deployment/mlflow -n "$MLN" 2>/dev/null || {
+                MPOD2=$(oc get pod -n "$MLN" -o name | grep '/mlflow-' | grep -vE 'ui|mg-|operator' | head -1 | cut -d/ -f2)
+                [ -n "$MPOD2" ] && oc delete pod "$MPOD2" -n "$MLN"
+              } || echo "WARNING: mlflow restart failed" >&2
+              oc rollout restart deployment/evalhub -n "$NS" 2>/dev/null || {
+                EPOD=$(oc get pod -n "$NS" -o name | grep '/evalhub-' | grep -vE 'job' | head -1 | cut -d/ -f2)
+                [ -n "$EPOD" ] && oc delete pod "$EPOD" -n "$NS"
+              } || echo "WARNING: evalhub restart failed" >&2
               echo "=== seed complete"
           volumeMounts:
             - name: chunks
