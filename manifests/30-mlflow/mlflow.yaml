@@ -5,7 +5,9 @@ metadata:
   name: mlflow
   namespace: redhat-ods-applications
 spec:
-  backendStoreUri: sqlite:////mlflow/mlflow.db # four slashes = absolute /mlflow where PVC mounts
+  # PostgreSQL backend (created by 03-deploy-dspa-mlflow.sh via psql against dc/postgresql).
+  # __PG_PASSWORD__ is substituted from the postgresql Secret at apply time — never commit a real password.
+  backendStoreUri: postgresql://evalhub:__PG_PASSWORD__@postgresql.evalhub.svc.cluster.local:5432/mlflow
   artifactsDestination: s3://mlflow/artifacts
   defaultArtifactRoot: s3://mlflow/artifacts
   # 3.6: s3SecretName removed from the CRD; inject via envFrom (chart 40-mlflow.yaml does the same).
@@ -13,9 +15,3 @@ spec:
     - secretRef:
         name: mlflow-s3-credentials
   replicas: 1
-  storage:
-    accessModes: [ReadWriteOnce]
-    resources:
-      requests:
-        storage: 10Gi
-    # storageClassName left default (gp3-csi on ROSA) — matches DSC's own mlflow PVC

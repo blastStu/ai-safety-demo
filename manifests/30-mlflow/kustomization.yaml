@@ -1,6 +1,8 @@
 resources:
   - rbac-read-seaweedfs.yaml
-  - mlflow.yaml
+  # mlflow.yaml is intentionally NOT a kustomize resource: it carries the
+  # __PG_PASSWORD__ placeholder, which 03-deploy-dspa-mlflow.sh substitutes
+  # from the postgresql Secret before oc apply (never committed with a value).
   - s3-credentials-job.yaml
 # s3-credentials.template.yaml is a shape reference for the 4-key secret that MLflow mounts
 # (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION, MLFLOW_S3_ENDPOINT_URL)

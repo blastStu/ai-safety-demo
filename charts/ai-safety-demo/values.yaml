@@ -144,8 +144,12 @@ mlflow:
   name: mlflow
   namespace: redhat-ods-applications
   replicas: 1
-  storage: 10Gi
-  backendStoreUri: sqlite:////mlflow/mlflow.db
+  # Backend store is the shared in-cluster PostgreSQL (database created by the
+  # create-mlflow-db hook from the evalhub superuser). The full URI is rendered
+  # in 40-mlflow.yaml from the postgres credentials so they stay in sync — the
+  # password is carried in the MLflow CR exactly as it sits in the postgresql
+  # Secret; do not put a real password in this file.
+  database: mlflow
   artifactsDestination: s3://mlflow/artifacts
   defaultArtifactRoot: s3://mlflow/artifacts
   s3SecretName: mlflow-s3-credentials

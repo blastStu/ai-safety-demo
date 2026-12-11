@@ -9,9 +9,10 @@ metadata:
     # CRD may not exist at App validation time; wave 3 waits for it before this wave.
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
-  # v1 requires an explicit storage PVC when backendStoreUri is sqlite://… (3.5 migrated
-  # from v1alpha1) and defaultArtifactRoot when serveArtifacts is false (the default).
-  backendStoreUri: {{ .Values.mlflow.backendStoreUri | quote }}
+  # Postgres backend (the shared in-cluster PostgreSQL; `create-mlflow-db` creates the
+  # database). The URI is rendered here from the postgres credentials so the two stay
+  # in sync. Artifacts still go to SeaweedFS via serveArtifacts + the s3-credentials Secret.
+  backendStoreUri: postgresql://{{ .Values.postgres.user }}:{{ .Values.postgres.password }}@{{ .Values.postgres.name }}.{{ .Values.postgres.namespace }}.svc.cluster.local:5432/{{ .Values.mlflow.database | default "mlflow" }}
   artifactsDestination: {{ .Values.mlflow.artifactsDestination | quote }}
   defaultArtifactRoot: {{ .Values.mlflow.defaultArtifactRoot | quote }}
   # The v1 CRD has no s3SecretName field (it is pruned); inject the 4 AWS_*/endpoint
@@ -24,11 +25,6 @@ spec:
   # artifact API; the default --no-serve-artifacts returns 503 and the job is
   # marked failed. Proxy them to the S3 artifact root instead.
   serveArtifacts: true
-  storage:
-    accessModes: [ReadWriteOnce]
-    resources:
-      requests:
-        storage: {{ .Values.mlflow.storage }}
 ---
 # RBAC for create-mlflow-s3-credentials: read the source Secret in seaweedfs and
 # create/update the derived Secret in the MLflow namespace. Applied one wave earlier
@@ -184,3 +180,83 @@ spec:
                 --from-literal=MLFLOW_S3_ENDPOINT_URL="$S3_URL" \
                 --dry-run=client -o yaml | oc apply -f -
               echo "created {{ .Values.mlflow.s3SecretName }} from seaweedfs-secret (endpoint $S3_URL)"
+---
+# RBAC for create-mlflow-db: the hook execs into the postgresql pod to create the
+# MLflow database. Applied one wave earlier than the hook so the permissions exist.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: create-mlflow-db
+  namespace: {{ .Values.postgres.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.mlflowPrereqs | quote }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: create-mlflow-db
+  namespace: {{ .Values.postgres.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.mlflowPrereqs | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: {{ .Values.postgres.namespace }}
+roleRef:
+  kind: Role
+  name: create-mlflow-db
+  apiGroup: rbac.authorization.k8s.io
+---
+# Creates the MLflow backend database in the shared in-cluster PostgreSQL
+# (owner = the evalhub superuser). Idempotent; runs at the credential wave so the
+# MLflow CR (wave 5) can connect. Warns and exits 0 when postgres is not ready
+# yet — the next sync retries.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-mlflow-db
+  namespace: {{ .Values.postgres.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.mlflowCredentials | quote }}
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
+spec:
+  template:
+    spec:
+      serviceAccountName: default
+      restartPolicy: OnFailure
+      containers:
+        - name: create-db
+          image: {{ .Values.cli.image }}
+          imagePullPolicy: {{ .Values.cli.imagePullPolicy }}
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -eo pipefail
+              DB={{ .Values.mlflow.database | default "mlflow" | quote }}
+              NS={{ .Values.postgres.namespace }}
+              for i in $(seq 1 60); do
+                POD=$(oc get pod -n "$NS" -l app=postgresql -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+                if [ -n "$POD" ] && oc exec -n "$NS" "$POD" -- pg_isready >/dev/null 2>&1; then
+                  break
+                fi
+                if [ "$i" = "60" ]; then
+                  echo "WARNING: postgresql pod not ready — MLflow DB not created; next sync retries" >&2
+                  exit 0
+                fi
+                sleep 5
+              done
+              EXISTS=$(oc exec -n "$NS" "$POD" -- bash -c "psql -U \"\$POSTGRESQL_USER\" -d \"\$POSTGRESQL_DATABASE\" -tAc \"SELECT 1 FROM pg_database WHERE datname = '$DB'\"" || true)
+              if [ "$EXISTS" = "1" ]; then
+                echo "database $DB already exists"
+                exit 0
+              fi
+              oc exec -n "$NS" "$POD" -- bash -c "psql -U \"\$POSTGRESQL_USER\" -d \"\$POSTGRESQL_DATABASE\" -c \"CREATE DATABASE $DB\""
+              echo "created database $DB"

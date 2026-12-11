@@ -57,7 +57,20 @@ oc wait --for=jsonpath='{.status.conditions[?(@.type=="Ready")].status}'=True ds
 echo
 
 echo "=== MLflow ==="
+# kustomize applies RBAC + the s3-credentials Job; the MLflow CR itself is applied
+# below with the postgres password substituted (never committed).
 oc apply -k manifests/30-mlflow
+# Create the mlflow backend database in the shared postgres (idempotent).
+if oc get dc/postgresql -n evalhub >/dev/null 2>&1; then
+  if ! oc exec dc/postgresql -n evalhub -- bash -c 'psql -U "$POSTGRESQL_USER" -d evalhub -tAc "SELECT 1 FROM pg_database WHERE datname='"'"'mlflow'"'"'"' 2>/dev/null | grep -q 1; then
+    oc exec dc/postgresql -n evalhub -- bash -c 'psql -U "$POSTGRESQL_USER" -d evalhub -c "CREATE DATABASE mlflow"' || echo "WARN: could not create mlflow database — check dc/postgresql"
+  fi
+fi
+if [ -z "$DB_PASS" ]; then
+  echo "WARN: postgresql secret unreadable — apply manifests/30-mlflow/mlflow.yaml manually with the password substituted"
+else
+  sed "s/__PG_PASSWORD__/${DB_PASS}/g" manifests/30-mlflow/mlflow.yaml | oc apply -f -
+fi
 # Wait for MLflow to become Ready (v1 uses Available: True DeploymentReady, not Ready: True)
 echo "Waiting for MLflow Ready..."
 for i in $(seq 1 30); do
