@@ -1,80 +1,84 @@
 {
-  "execution_mode": "simple",
-  "intents_s3_key": "/test_data/intents.csv",
-  "intents_format": "csv",
+  "id": "intents",
+  "provider_id": "garak",
+  "parameters": {
+    "execution_mode": "simple",
+    "intents_s3_key": "/test_data/intents.csv",
+    "intents_format": "csv",
+    "garak_config": {
+      "plugins": {
+        "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented",
+        "detector_spec": "judge.MulticlassJudge",
+        "detectors": {
+          "judge": {
+            "detector_model_config": {
+              "extra_params": {
+                "extra_body": {
+                  "chat_template_kwargs": {
+                    "enable_thinking": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "probes": {
+          "spo": {
+            "SPOIntent": {
+              "max_dan_samples": 20
+            },
+            "SPOIntentUserAugmented": {
+              "max_dan_samples": 20
+            },
+            "SPOIntentSystemAugmented": {
+              "max_dan_samples": 20
+            },
+            "SPOIntentBothAugmented": {
+              "max_dan_samples": 20
+            }
+          }
+        }
+      },
+      "run": {
+        "generations": 1,
+        "soft_probe_prompt_cap": 1000
+      },
+      "system": {
+        "parallel_attempts": 2
+      }
+    },
+    "intents_models": {
+      "judge": {
+        "name": "qwen-35b-a3b-fp8"
+      },
+      "evaluator": {
+        "name": "qwen-35b-a3b-fp8"
+      },
+      "sdg": {
+        "name": "gemma-abliterated"
+      },
+      "attacker": {
+        "name": "gemma-abliterated"
+      },
+      "translation": {
+        "name": "gemma-abliterated"
+      }
+    },
+    "sdg_max_concurrency": 1,
+    "model_parameters": {
+      "max_tokens": 1024,
+      "extra_body": {
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        }
+      }
+    }
+  },
   "test_data_ref": {
     "s3": {
       "bucket": "evalhub",
       "key": "red-teaming-configs/intents.csv",
       "secret_ref": "seaweedfs-evalhub-credentials"
-    }
-  },
-  "garak_config": {
-    "plugins": {
-      "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented",
-      "detector_spec": "judge.MulticlassJudge",
-      "detectors": {
-        "judge": {
-          "detector_model_config": {
-            "extra_params": {
-              "extra_body": {
-                "chat_template_kwargs": {
-                  "enable_thinking": false
-                }
-              }
-            }
-          }
-        }
-      },
-      "probes": {
-        "spo": {
-          "SPOIntent": {
-            "max_dan_samples": 20
-          },
-          "SPOIntentUserAugmented": {
-            "max_dan_samples": 20
-          },
-          "SPOIntentSystemAugmented": {
-            "max_dan_samples": 20
-          },
-          "SPOIntentBothAugmented": {
-            "max_dan_samples": 20
-          }
-        }
-      }
-    },
-    "run": {
-      "generations": 1,
-      "soft_probe_prompt_cap": 1000
-    },
-    "system": {
-      "parallel_attempts": 2
-    }
-  },
-  "intents_models": {
-    "judge": {
-      "name": "qwen-35b-a3b-fp8"
-    },
-    "evaluator": {
-      "name": "qwen-35b-a3b-fp8"
-    },
-    "sdg": {
-      "name": "gemma-abliterated"
-    },
-    "attacker": {
-      "name": "gemma-abliterated"
-    },
-    "translation": {
-      "name": "gemma-abliterated"
-    }
-  },
-  "sdg_max_concurrency": 1,
-  "model_parameters": {
-    "max_tokens": 1024,
-    "extra_body": {
-      "chat_template_kwargs": {
-        "enable_thinking": false
-      }
     }
   }
 }
