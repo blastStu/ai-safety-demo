@@ -199,6 +199,10 @@ guardrails:
   exposeRoute: true
   # In-cluster predictor is unauthenticated; the openai engine just needs a value.
   upstreamApiKey: unused-in-cluster
+  # NeMo 0.24's /v1/models handler reads the main model endpoint from this env
+  # var directly (it does not consult the nemoConfig). Point it at the same
+  # in-cluster predictor the chat config fronts.
+  upstreamBaseUrl: ""           # defaults to http://<target>-predictor.<ns>.svc.cluster.local:<port>/v1
 
 # Argo CD sync waves — extended from overlays/rhdp to include GPU operators.
 syncWaves:

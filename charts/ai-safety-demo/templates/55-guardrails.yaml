@@ -121,4 +121,6 @@ spec:
   env:
     - name: OPENAI_API_KEY
       value: {{ $g.upstreamApiKey | quote }}
+    - name: MAIN_MODEL_BASE_URL
+      value: {{ $g.upstreamBaseUrl | default (printf "http://%s-predictor.%s.svc.cluster.local:%v/v1" $g.target.name ($g.target.namespace | default $.Values.models.namespace) ($g.target.port | default 8080)) | quote }}
 {{- end }}
