@@ -53,7 +53,7 @@ spec:
               DIR="${URI%/*}"
               ok=""
               for i in $(seq 1 60); do
-                if curl -fsS -o /dev/null "$BASE/buckets/" 2>/dev/null; then ok=1; break; fi
+                if curl -fsS -o /dev/null "$BASE/" 2>/dev/null; then ok=1; break; fi
                 sleep 5
               done
               if [ -z "$ok" ]; then
