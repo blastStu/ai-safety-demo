@@ -70,10 +70,10 @@
     },
     "intents_models": {
       "judge": {
-        "name": "qwen-35b-a3b-fp8"
+        "name": "qwen-30b-a3b-instruct"
       },
       "evaluator": {
-        "name": "qwen-35b-a3b-fp8"
+        "name": "qwen-30b-a3b-instruct"
       },
       "sdg": {
         "name": "gemma-abliterated"
