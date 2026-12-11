@@ -71,6 +71,8 @@ data:
           managementState: {{ .Values.rhoai.dsc.components.mlflowoperator }}
         kueue:
           managementState: {{ .Values.rhoai.dsc.components.kueue }}
+        trainer:
+          managementState: {{ .Values.rhoai.dsc.components.trainer | default "Removed" }}
   odhdashboardconfig-patch.yaml: |
     spec:
       dashboardConfig:
