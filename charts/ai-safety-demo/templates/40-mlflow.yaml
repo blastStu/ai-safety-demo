@@ -12,7 +12,7 @@ spec:
   # Postgres backend (the shared in-cluster PostgreSQL; `create-mlflow-db` creates the
   # database). The URI is rendered here from the postgres credentials so the two stay
   # in sync. Artifacts still go to SeaweedFS via serveArtifacts + the s3-credentials Secret.
-  backendStoreUri: postgresql://{{ .Values.postgres.user }}:{{ .Values.postgres.password }}@{{ .Values.postgres.name }}.{{ .Values.postgres.namespace }}.svc.cluster.local:5432/{{ .Values.mlflow.database | default "mlflow" }}
+  backendStoreUri: postgresql://{{ .Values.postgres.user }}:{{ .Values.postgres.password }}@{{ .Values.postgres.name }}.{{ .Values.postgres.namespace }}.svc.cluster.local:5432/{{ .Values.mlflow.database | default "mlflow" }}?sslmode=disable
   artifactsDestination: {{ .Values.mlflow.artifactsDestination | quote }}
   defaultArtifactRoot: {{ .Values.mlflow.defaultArtifactRoot | quote }}
   # The v1 CRD has no s3SecretName field (it is pruned); inject the 4 AWS_*/endpoint
