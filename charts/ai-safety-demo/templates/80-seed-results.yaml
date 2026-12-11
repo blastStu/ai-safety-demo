@@ -1,0 +1,246 @@
+{{- /*
+Restore the pre-baked EvalHub + MLflow state captured on the golden cluster.
+
+The payload lives in files/prebaked/ as gzip chunks (ConfigMaps cap at ~1 MiB)
+plus a plain manifest.json (informational). The hook mounts every chunk,
+reassembles, pushes the artifact trees to SeaweedFS from inside the MLflow pod
+(it carries the S3 credentials and boto3), then restores both Postgres
+databases — placeholder hostnames are substituted with this install's routes —
+and finally restarts MLflow + EvalHub to drop cached connections/state.
+
+Ordering matters for safe retries: artifacts are pushed BEFORE the databases
+are restored, so a failed/partial run leaves the databases untouched and the
+next sync re-runs the whole thing (uploads are idempotent overwrites). The
+hook is a no-op when the evalhub database already holds evaluations, so
+re-syncs on a live demo do not wipe fresh results; force a re-seed with
+--set seedResults.force=true. Any not-ready condition exits 0 with a warning
+— the next sync retries.
+*/ -}}
+{{- if .Values.seedResults.enabled }}
+{{- $chunks := .Files.Glob "files/prebaked/payload.tar.gz.part-*" }}
+{{- range $path, $content := $chunks }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seed-prebaked-part-{{ $path | sha256sum | trunc 8 }}
+  namespace: {{ $.Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $.Values.syncWaves.seedResults | default "7" | quote }}
+data:
+  {{ base $path }}: {{ $content | toString | b64enc | quote }}
+{{- end }}
+{{- if not (len $chunks) }}
+---
+# No payload committed (files/prebaked/payload.tar.gz.part-* absent) — the seed
+# Job still runs and exits 0 with a warning, so a payload-less chart never fails.
+# Package the payload with scripts/package-prebaked.sh to enable seeding.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seed-prebaked-empty
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
+data:
+  placeholder: ""
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seed-prebaked-manifest
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
+data:
+  manifest.json: |
+{{- $manifest := .Files.Glob "files/prebaked/manifest.json" }}
+{{- if $manifest }}
+{{ .Files.Get "files/prebaked/manifest.json" | indent 4 }}
+{{- else }}
+    {}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: seed-prebaked-results
+  namespace: {{ .Values.mlflow.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/attach"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: seed-prebaked-results
+  namespace: {{ .Values.mlflow.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: {{ .Values.evalhub.namespace }}
+roleRef:
+  kind: Role
+  name: seed-prebaked-results
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: seed-prebaked-results
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/attach"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: seed-prebaked-results
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: {{ .Values.evalhub.namespace }}
+roleRef:
+  kind: Role
+  name: seed-prebaked-results
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-prebaked-results
+  namespace: {{ .Values.evalhub.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
+spec:
+  template:
+    spec:
+      serviceAccountName: default
+      restartPolicy: OnFailure
+      containers:
+        - name: seed
+          image: {{ .Values.cli.image }}
+          imagePullPolicy: {{ .Values.cli.imagePullPolicy }}
+          command: [/bin/sh, -c]
+          args:
+            - |
+              set -eo pipefail
+              NS={{ .Values.evalhub.namespace }}
+              MLN={{ .Values.mlflow.namespace }}
+              FORCE={{ .Values.seedResults.force | default false }}
+
+              echo "=== reassembling payload"
+              CHUNKS=$(find /payload -name 'payload.tar.gz.part-*' 2>/dev/null | sort)
+              if [ -z "$CHUNKS" ]; then
+                echo "WARNING: no payload chunks mounted (chart built without files/prebaked) — nothing to seed" >&2
+                exit 0
+              fi
+              cat $CHUNKS > /tmp/payload.tar.gz
+              gzip -t /tmp/payload.tar.gz || { echo "WARNING: payload corrupt (gzip test failed)" >&2; exit 0; }
+              rm -rf /tmp/seed && mkdir -p /tmp/seed && tar -xzf /tmp/payload.tar.gz -C /tmp/seed
+
+              echo "=== waiting for postgres"
+              PGPOD=""
+              for i in $(seq 1 60); do
+                PGPOD=$(oc get pod -n "$NS" -l app=postgresql -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+                if [ -n "$PGPOD" ] && oc exec -n "$NS" "$PGPOD" -- pg_isready >/dev/null 2>&1; then break; fi
+                if [ "$i" = "60" ]; then
+                  echo "WARNING: postgresql not ready — skipping seed; next sync retries" >&2
+                  exit 0
+                fi
+                sleep 5
+              done
+
+              echo "=== idempotency check"
+              EXISTING=$(oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d evalhub -tAc "SELECT count(*) FROM evaluations" 2>/dev/null' || echo 0)
+              if [ "${EXISTING:-0}" != "0" ] && [ "$FORCE" != "true" ]; then
+                echo "evalhub already holds $EXISTING evaluations — not overwriting (seedResults.force=true to override)"
+                exit 0
+              fi
+
+              echo "=== discovering this install's route hosts"
+              DASHBOARD_HOST=$(oc get route rhods-dashboard -n {{ .Values.mlflow.namespace }} -o jsonpath='{.spec.host}' 2>/dev/null || true)
+              EVALHUB_HOST=$(oc get route evalhub -n "$NS" -o jsonpath='{.spec.host}' 2>/dev/null || true)
+              GUARDRAILS_HOST=$(oc get route nemo-guardrails -n {{ .Values.guardrails.namespace }} -o jsonpath='{.spec.host}' 2>/dev/null || true)
+              QWEN_HOST=$(oc get route qwen-30b-a3b-instruct -n {{ .Values.models.namespace }} -o jsonpath='{.spec.host}' 2>/dev/null || true)
+              S3_HOST=$(oc get route seaweedfs-s3 -n {{ .Values.seaweedfs.namespace }} -o jsonpath='{.spec.host}' 2>/dev/null || true)
+              API_HOST=$(oc whoami --show-server 2>/dev/null | sed -E 's#^https?://##; s#:[0-9]+$##' || true)
+              subst() { # $1=file — replace captured-cluster placeholders with this install's hosts
+                local f="$1"
+                [ -n "$DASHBOARD_HOST" ]  && sed -i "s/__DASHBOARD_HOST__/$DASHBOARD_HOST/g" "$f"
+                [ -n "$EVALHUB_HOST" ]    && sed -i "s/__EVALHUB_HOST__/$EVALHUB_HOST/g" "$f"
+                [ -n "$GUARDRAILS_HOST" ] && sed -i "s/__GUARDRAILS_HOST__/$GUARDRAILS_HOST/g" "$f"
+                [ -n "$QWEN_HOST" ]       && sed -i "s/__QWEN_HOST__/$QWEN_HOST/g" "$f"
+                [ -n "$S3_HOST" ]         && sed -i "s/__S3_HOST__/$S3_HOST/g" "$f"
+                [ -n "$API_HOST" ]        && sed -i "s/__API_HOST__/$API_HOST/g" "$f"
+              }
+              subst /tmp/seed/evalhub.sql
+              subst /tmp/seed/mlflow.sql
+              find /tmp/seed/artifacts /tmp/seed/jobs -type f \( -name '*.html' -o -name '*.json' -o -name '*.jsonl' -o -name '*.csv' -o -name '*.log' -o -name '*.txt' -o -name '*.md' \) -print0 2>/dev/null |
+                while IFS= read -r -d '' f; do subst "$f"; done
+
+              echo "=== pushing artifacts to s3 (databases untouched at this point)"
+              MPOD=$(oc get pod -n "$MLN" -l app.kubernetes.io/name=mlflow -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+              if [ -z "$MPOD" ]; then
+                MPOD=$(oc get pod -n "$MLN" -o name | grep '/mlflow-' | grep -vE 'ui|mg-|operator' | head -1 | cut -d/ -f2)
+              fi
+              if [ -z "$MPOD" ]; then
+                echo "WARNING: mlflow pod not found — artifacts NOT seeded, databases NOT restored; next sync retries" >&2
+                exit 0
+              fi
+              rm -rf /tmp/seed/artifacts/.payload.tar.gz.tmp || true
+              oc cp /tmp/seed/artifacts "$MLN/$MPOD":/tmp/seed-artifacts || {
+                echo "WARNING: oc cp into mlflow pod failed — artifacts NOT seeded, databases NOT restored; next sync retries" >&2
+                exit 0
+              }
+              echo "aW1wb3J0IGJvdG8zLCBvcwpzMyA9IGJvdG8zLmNsaWVudCgiczMiLCBlbmRwb2ludF91cmw9b3MuZW52aXJvblsiTUxGTE9XX1MzX0VORFBPSU5UX1VSTCJdLAogICAgICAgICAgICAgICAgICBhd3NfYWNjZXNzX2tleV9pZD1vcy5lbnZpcm9uLmdldCgiQVdTX0FDQ0VTU19LRVlfSUQiKSwKICAgICAgICAgICAgICAgICAgYXdzX3NlY3JldF9hY2Nlc3Nfa2V5PW9zLmVudmlyb24uZ2V0KCJBV1NfU0VDUkVUX0FDQ0VTU19LRVkiKSkKdG90YWwgPSAwCmZvciBidWNrZXQgaW4gKCJtbGZsb3ciLCAiZXZhbGh1YiIpOgogICAgcm9vdCA9IGYiL3RtcC9zZWVkLWFydGlmYWN0cy97YnVja2V0fSIKICAgIGlmIG5vdCBvcy5wYXRoLmlzZGlyKHJvb3QpOgogICAgICAgIHByaW50KGYie2J1Y2tldH06IG5vIGFydGlmYWN0cyBjYXB0dXJlZCDigJQgc2tpcHBlZCIpCiAgICAgICAgY29udGludWUKICAgIG4gPSAwCiAgICBmb3IgZGlycGF0aCwgXywgbmFtZXMgaW4gb3Mud2Fsayhyb290KToKICAgICAgICBmb3IgbmFtZSBpbiBuYW1lczoKICAgICAgICAgICAgcGF0aCA9IG9zLnBhdGguam9pbihkaXJwYXRoLCBuYW1lKQogICAgICAgICAgICBrZXkgPSBvcy5wYXRoLnJlbHBhdGgocGF0aCwgcm9vdCkKICAgICAgICAgICAgczMudXBsb2FkX2ZpbGUocGF0aCwgYnVja2V0LCBrZXkpCiAgICAgICAgICAgIG4gKz0gMQogICAgcHJpbnQoZiJ7YnVja2V0fToge259IG9iamVjdHMgdXBsb2FkZWQiKQogICAgdG90YWwgKz0gbgpwcmludChmImFydGlmYWN0cyBzZWVkZWQ6IHt0b3RhbH0gb2JqZWN0cyIpCg==" | base64 -d | oc exec -i -n "$MLN" "$MPOD" -c mlflow -- /usr/bin/python3.12 -
+              oc exec -n "$MLN" "$MPOD" -c mlflow -- rm -rf /tmp/seed-artifacts || true
+
+              echo "=== restoring databases (drop + recreate + psql)"
+              oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d postgres -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('"'"'mlflow'"'"','"'"'evalhub'"'"') AND pid <> pg_backend_pid();" -c "DROP DATABASE IF EXISTS mlflow WITH (FORCE);" -c "DROP DATABASE IF EXISTS evalhub WITH (FORCE);" -c "CREATE DATABASE mlflow;" -c "CREATE DATABASE evalhub;"'
+              oc exec -i -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d mlflow -v ON_ERROR_STOP=1 -q' < /tmp/seed/mlflow.sql
+              oc exec -i -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d evalhub -v ON_ERROR_STOP=1 -q' < /tmp/seed/evalhub.sql
+              echo "databases restored"
+
+              echo "=== restarting mlflow + evalhub"
+              oc rollout restart deployment/mlflow -n "$MLN" || echo "WARNING: mlflow restart failed" >&2
+              oc rollout restart deployment/evalhub -n "$NS" || echo "WARNING: evalhub restart failed" >&2
+              echo "=== seed complete"
+          volumeMounts:
+            - name: chunks
+              mountPath: /payload
+              readOnly: true
+      volumes:
+        - name: chunks
+          projected:
+            sources:
+              {{- range $path, $content := $chunks }}
+              - configMap:
+                  name: seed-prebaked-part-{{ $path | sha256sum | trunc 8 }}
+              {{- end }}
+              {{- if not (len $chunks) }}
+              - configMap:
+                  name: seed-prebaked-empty
+              {{- end }}
+{{- end }}

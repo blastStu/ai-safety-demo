@@ -171,6 +171,14 @@ redteam:
     bucket: evalhub
     key: red-teaming-configs/intents.csv
 
+# Pre-baked EvalHub + MLflow results (captured from a golden run, committed
+# under files/prebaked/). The seed-prebaked-results hook restores them on a
+# fresh install so the dashboard opens with the demo already complete.
+# Disable before running a fresh capture; force=true re-seeds a live cluster.
+seedResults:
+  enabled: true
+  force: false
+
 # V1.2 — NeMo Guardrails in front of the assessment target.
 # The shipped profile is reused via import_paths, never vendored; see
 # templates/55-guardrails.yaml for the design notes.
@@ -213,6 +221,8 @@ syncWaves:
   models: "4"
   # NeMo Guardrails CR — after the operator/CRD (wave 3) and its config/RBAC.
   guardrails: "6"
+  # Pre-baked results seed — after evalhub + mlflow are up and before nothing depends on it.
+  seedResults: "7"
 
 crds:
   # How long the wait-for-CRDs hook polls before failing the sync (seconds).
