@@ -1,6 +1,6 @@
 {{- /*
 V1.3 — in-cluster vLLM models mirrored from a live cluster (e.g. sbatters36ea2):
-  gemma-3-12b ablitterated (HF) + Qwen3.6-35B-A3B-FP8 (OCI ModelCar).
+  gemma-3-12b ablitterated (HF) + Qwen3-30B-A3B-Instruct-2507-FP8 (HF).
 Derived from InferenceService + ServingRuntime via Dashboard UI (RHOAI 3.6 EA2).
 KServe Headless auto-creates external Route (reencrypt), no manual Route/Service.
 Taint nvidia.com/gpu:NoSchedule already on GPU nodes — toleration + nodeSelector required.
@@ -55,7 +55,7 @@ spec:
 apiVersion: serving.kserve.io/v1alpha1
 kind: ServingRuntime
 metadata:
-  name: qwen-35b-a3b-fp8
+  name: qwen-30b-a3b-instruct
   namespace: {{ .Values.models.namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.modelsRuntimes | default "6" | quote }}
@@ -142,7 +142,7 @@ metadata:
     opendatahub.io/hardware-profile-namespace: redhat-ods-applications
     security.opendatahub.io/enable-auth: "true"
     serving.kserve.io/deploymentMode: Standard
-  name: qwen-35b-a3b-fp8
+  name: qwen-30b-a3b-instruct
   namespace: {{ .Values.models.namespace }}
   labels:
     networking.kserve.io/visibility: exposed
@@ -170,7 +170,7 @@ spec:
           cpu: "2"
           memory: 8Gi
           nvidia.com/gpu: "1"
-      runtime: qwen-35b-a3b-fp8
+      runtime: qwen-30b-a3b-instruct
       storageUri: {{ .Values.models.qwen.storageUri | quote }}
       protocolVersion: v2
     nodeSelector:
@@ -304,7 +304,7 @@ spec:
               # Models pull ~37GB on a cold cluster. Wait patiently, then skip cleanly
               # if they are not ready yet — the next sync retries. Never fail the sync.
               ALL_READY=1
-              for n in gemma-abliterated qwen-35b-a3b-fp8; do
+              for n in gemma-abliterated qwen-30b-a3b-instruct; do
                 ok=""
                 for i in $(seq 1 120); do
                   if oc get inferenceservice "$n" -n "$NS" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -q True; then ok=1; break; fi
@@ -341,7 +341,7 @@ spec:
               # Use lowercase role pairs so EvalHub's secret_builder converts them to
               # :ref placeholders (api-key, *_api-key, *_url, *_sa_token). Uppercase
               # *_API_KEY keys bypass that and the real JWT ends up in scan.log etc.
-              TARGET_URL="http://qwen-35b-a3b-fp8-predictor.{{ .Values.models.namespace }}.svc.cluster.local:8080/v1"
+              TARGET_URL="http://qwen-30b-a3b-instruct-predictor.{{ .Values.models.namespace }}.svc.cluster.local:8080/v1"
               GEMMA_URL="http://gemma-abliterated-predictor.{{ .Values.models.namespace }}.svc.cluster.local:8080/v1"
               oc create secret generic redteam-api-keys -n {{ .Values.evalhub.namespace }} \
                 --from-literal=api-key="$TOK" \

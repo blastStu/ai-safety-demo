@@ -316,7 +316,7 @@ NeMo endpoint. That distinction is now handled by the `model.url` + `redteam-api
 (see Secrets), so the guarded twins are aliases — same probes, same intents file, same thresholds.
 Keep the direct file for the baseline, use it again with the guardrailed URL for the protected run.
 
-`intents_models` is **name-only** in all configs (e.g. `"judge": {"name": "qwen-35b-a3b-fp8"}`) — the
+`intents_models` is **name-only** in all configs (e.g. `"judge": {"name": "qwen-30b-a3b-instruct"}`) — the
 URLs come from paired `*_url` keys in `redteam-api-keys` (see Secrets). No `langproviders`
 block is needed; the provider builds it from the secret.
 
@@ -407,7 +407,7 @@ oc create secret generic redteam-api-keys -n evalhub \
   --dry-run=client -o yaml | oc apply -f -
 ```
 
-In the benchmark JSON keep `intents_models` to **name-only** (e.g. `"judge": {"name": "qwen-35b-a3b-fp8"}`)
+In the benchmark JSON keep `intents_models` to **name-only** (e.g. `"judge": {"name": "qwen-30b-a3b-instruct"}`)
 and let the URLs come from the secret — no `langproviders` block with inline keys is needed.
 
 `secrets` (`seaweedfs-evalhub-credentials`, `evalhub-db-credentials`, `mlflow-s3-credentials`)

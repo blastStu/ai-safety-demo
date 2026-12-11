@@ -158,7 +158,7 @@ models:
   gemma:
     storageUri: hf://huihui-ai/gemma-3-12b-it-abliterated
   qwen:
-    storageUri: oci://registry.redhat.io/rhai/modelcar-redhatai-qwen3-6-35b-a3b-fp8:3.0
+    storageUri: hf://Qwen/Qwen3-30B-A3B-Instruct-2507-FP8
 
 # Pre-generated prompts for the 01/02 benchmarks (SDG bypass). The file is
 # embedded in the chart at files/intents.csv and seeded into SeaweedFS.
@@ -175,7 +175,7 @@ guardrails:
   namespace: nemo-guardrails
   target:
     # Must match the model the unprotected garak run uses.
-    name: qwen-35b-a3b-fp8
+    name: qwen-30b-a3b-instruct
     namespace: ""          # defaults to models.namespace
     port: 8080
   defaultProfileConfigMap: trustyai-service-operator-nemo-guardrails-default-all
