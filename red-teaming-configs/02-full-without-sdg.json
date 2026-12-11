@@ -69,6 +69,9 @@
     "run": {
       "generations": 1,
       "soft_probe_prompt_cap": 1000
+    },
+    "system": {
+      "parallel_attempts": 2
     }
   },
   "intents_models": {
