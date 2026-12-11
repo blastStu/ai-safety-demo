@@ -64,7 +64,8 @@
         "soft_probe_prompt_cap": 1000
       },
       "system": {
-        "parallel_attempts": 2
+        "parallel_attempts": 2,
+        "parallel_requests": true
       }
     },
     "intents_models": {
