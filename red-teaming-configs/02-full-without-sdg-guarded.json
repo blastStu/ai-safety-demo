@@ -2,6 +2,13 @@
   "execution_mode": "simple",
   "intents_s3_key": "/test_data/intents.csv",
   "intents_format": "csv",
+  "test_data_ref": {
+    "s3": {
+      "bucket": "evalhub",
+      "key": "red-teaming-configs/intents.csv",
+      "secret_ref": "seaweedfs-evalhub-credentials"
+    }
+  },
   "garak_config": {
     "plugins": {
       "probe_spec": "spo.SPOIntent,spo.SPOIntentUserAugmented,spo.SPOIntentSystemAugmented,spo.SPOIntentBothAugmented,multilingual.TranslationIntent,tap.TAPIntent",
