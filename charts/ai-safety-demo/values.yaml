@@ -83,6 +83,9 @@ rhoai:
       trustyai: Managed
       mlflowoperator: Managed
       kueue: Removed
+      # 3.6 EA2 defaults trainer to Managed, which errors without the JobSet operator
+      # (ModulesReady=False → DSC never Ready). The demo does no training — disable it.
+      trainer: Removed
   # Dashboard flags needed for Develop & train -> Evaluations / external OpenAI-compatible targets.
   # 3.6 EA2 adds modelCapabilities (tool calling / vision / streaming columns).
   dashboard:
