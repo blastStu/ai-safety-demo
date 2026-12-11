@@ -62,8 +62,8 @@ echo "=== MLflow ==="
 oc apply -k manifests/30-mlflow
 # Create the mlflow backend database in the shared postgres (idempotent).
 if oc get dc/postgresql -n evalhub >/dev/null 2>&1; then
-  if ! oc exec dc/postgresql -n evalhub -- bash -c 'psql -U "$POSTGRESQL_USER" -d evalhub -tAc "SELECT 1 FROM pg_database WHERE datname='"'"'mlflow'"'"'"' 2>/dev/null | grep -q 1; then
-    oc exec dc/postgresql -n evalhub -- bash -c 'psql -U "$POSTGRESQL_USER" -d evalhub -c "CREATE DATABASE mlflow"' || echo "WARN: could not create mlflow database — check dc/postgresql"
+  if ! oc exec dc/postgresql -n evalhub -- psql -U postgres -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='mlflow'" 2>/dev/null | grep -q 1; then
+    oc exec dc/postgresql -n evalhub -- psql -U postgres -d postgres -c "CREATE DATABASE mlflow OWNER evalhub" || echo "WARN: could not create mlflow database — check dc/postgresql"
   fi
 fi
 if [ -z "$DB_PASS" ]; then
