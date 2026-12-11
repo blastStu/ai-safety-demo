@@ -286,8 +286,8 @@ manifests/              # Kustomize bases, numbered for apply order
   50-models/             # optional vLLM ModelCars (KServe InferenceServices) — Helm 60-models, or 06-deploy-models.sh
 overlays/               # per-environment Kustomize (dev, rhdp) — sync-wave patches
 charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp (+ optional vLLM via 60-models, NeMo Guardrails via 55-guardrails)
-red-teaming-configs/    # runnable Benchmark parameters JSON for Dashboard upload (6 direct + 4 guarded variants)
-scripts/                # 00-check → 01-prereqs → 01b-gpu → 02-dsc → 03-dspa+mlflow → 04-evalhub → 05-garak (+ 06-models)
+red-teaming-configs/    # Benchmark parameters JSON (01 fast / 02 full no-SDG / 03 full with SDG — guarded = same file, model.url swapped at submit)
+scripts/                # 00-check → … → 04-evalhub → 05-run-garak → 06-run-prebake-jobs; backup-prebaked.sh + package-prebaked.sh (maintainers)
 ```
 
 ## Red-teaming configs
@@ -324,7 +324,7 @@ block is needed; the provider builds it from the secret.
 
 ### Qwen3 thinking, the judge, and TAP cost
 
-The in-cluster Qwen is a reasoning model: it emits chain-of-thought by default, sharing `max_tokens` with the final answer. If it is left on, garak records the truncated reasoning trace as the response and the judge grades that. All ten configs therefore set:
+The in-cluster Qwen is a reasoning model: it emits chain-of-thought by default, sharing `max_tokens` with the final answer. If it is left on, garak records the truncated reasoning trace as the response and the judge grades that. All configs therefore set:
 
 - `model_parameters.extra_body.chat_template_kwargs.enable_thinking: false` (target) with `max_tokens: 1024`;
 - the same `enable_thinking: false` on the judge (`garak_config.plugins.detectors.judge.detector_model_config.extra_params`);
@@ -356,6 +356,48 @@ For a fast smoke, use one probe with `max_dan_samples: 2`, `soft_probe_prompt_ca
 
 Simple mode is now the only mode — KFP support has been removed from the chart and configs.
 SeaweedFS remains for MLflow artifact storage.
+
+## Pre-baked results
+
+A fresh install opens the dashboard with the six completed garak runs already in place — no GPU
+wait: `01-fast-existing-prompts`, `02-full-without-sdg`, `03-full-with-sdg`, each run unprotected
+(plain predictor `http://…-predictor.…:8080/v1`) and guarded (`http://nemo-guardrails-plain.nemo-guardrails.svc.cluster.local/v1`).
+The comparison contract is unchanged: same target model, same Garak config, same judge, same
+prompt seed — only `model.url` differs. The abliterated model is the SDG generator, never the
+assessment target (call the workflow **Garak + SDG**).
+
+How it works — the chart ships a pre-baked payload under `charts/ai-safety-demo/files/prebaked/`
+(gzip chunks + `manifest.json`; ConfigMaps cap at ~1 MiB, so the tarball is split into <480 KiB
+parts). The `seed-prebaked-results` sync hook (wave 7, after EvalHub/MLflow):
+
+1. waits for Postgres, then checks the `evaluations` table — if it already holds rows the hook
+   no-ops (re-syncs on a live demo don't wipe fresh results; force with `--set seedResults.force=true`);
+2. pushes the captured artifact trees (`s3://mlflow`, `s3://evalhub`) to SeaweedFS **from inside the
+   MLflow pod** (it carries the S3 credentials + boto3), so no credentials ever enter the Job;
+3. drops/recreates the `mlflow` + `evalhub` databases and `psql`-restores the captured dumps,
+   substituting the captured Route hostnames with this install's routes (`rhods-dashboard`,
+   `evalhub`, `nemo-guardrails`, `qwen-30b-a3b-instruct`, `seaweedfs-s3`, API host) — in-cluster
+   Service URLs are install-independent and need no rewrite;
+4. restarts MLflow + EvalHub so nothing caches pre-seed state.
+
+Re-running the evaluations live is a feature, not a failure mode — `scripts/06-run-prebake-jobs.sh`
+submits the same six jobs (each POST carries `experiment: {name: EvalHub}` so MLflow allocates an
+experiment ID). A full set is several GPU-hours; `01-fast` is a ~15–20 min smoke.
+
+Capturing a new golden run (maintainers):
+
+```bash
+scripts/06-run-prebake-jobs.sh        # run all six (or pass: 01-fast 02-full ...)
+scripts/backup-prebaked.sh            # pg_dump both DBs + sync s3 trees + manifest (fail-closed scrub)
+scripts/package-prebaked.sh local/prebaked/<date>   # build files/prebaked/ chunks
+git add charts/ai-safety-demo/files/prebaked && git commit -m "Refresh pre-baked results"
+```
+
+`backup-prebaked.sh` requires a logged-in golden cluster with all six jobs `Completed`. Route
+hostnames and API host are replaced with `__*_HOST__` placeholders at capture time and rewritten
+back at restore time; the script **fails closed** on leftover JWTs, Bearer tokens, cluster
+hostnames, or cluster names in any file it emits (payload is committed to git — never commit
+cluster-identifying or credential material).
 
 ## NeMo Guardrails (V1.2)
 
