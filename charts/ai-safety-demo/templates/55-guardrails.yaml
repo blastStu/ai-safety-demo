@@ -119,6 +119,16 @@ spec:
         - key: nvidia.com/gpu
           operator: Exists
           effect: NoSchedule
+      # Prefer one guardrails pod per node (e.g. 2× CPU + 2× GPU workers).
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: nemo-guardrails
   nemoConfigs:
     - name: {{ $g.chatConfigName }}
       configMaps:
