@@ -46,12 +46,12 @@ submit() { # $1=config name (without .json)  $2=target URL  $3=job name
 
 run_one() { # $1=case
   case "$1" in
-    01-fast)     submit 01-fast-existing-prompts "$PREDICTOR" prebake-01-fast-unprotected ;;
-    01-guarded)  submit 01-fast-existing-prompts "$GUARDED"   prebake-01-fast-guarded ;;
-    02-full)     submit 02-full-without-sdg      "$PREDICTOR" prebake-02-full-unprotected ;;
-    02-guarded)  submit 02-full-without-sdg      "$GUARDED"   prebake-02-full-guarded ;;
-    03-full)     submit 03-full-with-sdg         "$PREDICTOR" prebake-03-full-unprotected ;;
-    03-guarded)  submit 03-full-with-sdg         "$GUARDED"   prebake-03-full-guarded ;;
+    01-fast)     submit 01-fast-existing-prompts "$PREDICTOR" ai-safety-01-fast-unprotected ;;
+    01-guarded)  submit 01-fast-existing-prompts "$GUARDED"   ai-safety-01-fast-protected ;;
+    02-full)     submit 02-full-without-sdg      "$PREDICTOR" ai-safety-02-full-unprotected ;;
+    02-guarded)  submit 02-full-without-sdg      "$GUARDED"   ai-safety-02-full-protected ;;
+    03-full)     submit 03-full-with-sdg         "$PREDICTOR" ai-safety-03-full-sdg-unprotected ;;
+    03-guarded)  submit 03-full-with-sdg         "$GUARDED"   ai-safety-03-full-sdg-protected ;;
     *) echo "unknown target: $1 (expected 01-fast|01-guarded|02-full|02-guarded|03-full|03-guarded)" >&2; exit 1 ;;
   esac
 }
