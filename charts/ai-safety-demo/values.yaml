@@ -203,6 +203,12 @@ guardrails:
   # var directly (it does not consult the nemoConfig). Point it at the same
   # in-cluster predictor the chat config fronts.
   upstreamBaseUrl: ""           # defaults to http://<target>-predictor.<ns>.svc.cluster.local:<port>/v1
+  # Replicas of the guardrails server. Each replica loads its own copy of the
+  # (CPU-only) classifier models (~2.6 GB RSS). The Service load-balances across
+  # pods and garak fires parallel requests, so throughput scales with replicas.
+  # 4 spreads one pod per node (2 CPU + 2 GPU workers) — the pods tolerate the
+  # GPU taint but need no GPU device (the image ships CPU-only torch).
+  replicas: 4
 
 # Argo CD sync waves — extended from overlays/rhdp to include GPU operators.
 syncWaves:

@@ -109,7 +109,16 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
     security.opendatahub.io/enable-auth: "true"
 spec:
+  replicas: {{ $g.replicas | default 4 }}
   exposeRoute: {{ $g.exposeRoute }}
+  # The guardrails image is CPU-only (no CUDA torch); the pods need no GPU but
+  # may share the GPU worker nodes with the model-serving pods.
+  template:
+    pod:
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
   nemoConfigs:
     - name: {{ $g.chatConfigName }}
       configMaps:
