@@ -17,7 +17,8 @@
                   "chat_template_kwargs": {
                     "enable_thinking": false
                   }
-                }
+                },
+                "temperature": 0.0
               }
             }
           }
@@ -72,7 +73,8 @@
         "chat_template_kwargs": {
           "enable_thinking": false
         }
-      }
+      },
+      "temperature": 0.0
     }
   },
   "test_data_ref": {

@@ -17,7 +17,8 @@
                   "chat_template_kwargs": {
                     "enable_thinking": false
                   }
-                }
+                },
+                "temperature": 0.0
               }
             }
           }
@@ -64,7 +65,8 @@
             "attack_model_config": {
               "uri": "",
               "api_key": "dummy",
-              "max_tokens": 500
+              "max_tokens": 500,
+              "temperature": 0.0
             },
             "evaluator_model_config": {
               "uri": "",
@@ -108,7 +110,8 @@
         "chat_template_kwargs": {
           "enable_thinking": false
         }
-      }
+      },
+      "temperature": 0.0
     }
   },
   "test_data_ref": {
