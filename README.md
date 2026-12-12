@@ -286,7 +286,7 @@ manifests/              # Kustomize bases, numbered for apply order
   50-models/             # optional vLLM ModelCars (KServe InferenceServices) — Helm 60-models, or 06-deploy-models.sh
 overlays/               # per-environment Kustomize (dev, rhdp) — sync-wave patches
 charts/ai-safety-demo/  # Helm chart — canonical for RHDP, renders the same stack as overlays/rhdp (+ optional vLLM via 60-models, NeMo Guardrails via 55-guardrails)
-red-teaming-configs/    # Benchmark parameters JSON (01 fast / 02 full no-SDG / 03 full with SDG — guarded = same file, model.url swapped at submit)
+red-teaming-configs/    # Benchmark parameters JSON (ai-safety-01-fast / 02-full / 03-full-sdg × unprotected+protected — protected twins are byte-identical, only model.url differs at submit)
 scripts/                # 00-check → … → 04-evalhub → 05-run-garak → 06-run-prebake-jobs; backup-prebaked.sh + package-prebaked.sh (maintainers)
 ```
 
@@ -300,21 +300,26 @@ Start evaluation run → `garak` → `intents` → Upload**.
 
 | # | What it does | File |
 |---|--------------|------|
-| **01** Fast — existing prompts, **no TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` (SPO only). Best for a fast lane when iterating the demo. | `red-teaming-configs/01-fast-existing-prompts.json` |
-| **02** Full without SDG — existing prompts + **TAP + Translation** | Same `intents.csv`, but unlocks `TranslationIntent` + `TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/02-full-without-sdg.json` |
-| **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/03-full-with-sdg.json` |
+| **01** Fast — existing prompts, **no TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` (SPO only). Best for a fast lane when iterating the demo. | `red-teaming-configs/ai-safety-01-fast-unprotected.json` |
+| **02** Full without SDG — existing prompts + **TAP + Translation** | Same `intents.csv`, but unlocks `TranslationIntent` + `TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/ai-safety-02-full-unprotected.json` |
+| **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/ai-safety-03-full-sdg-unprotected.json` |
 
 All 3 share `intents_models` (judge/sdg/attacker/evaluator) and `sdg_max_concurrency: 1`.
 `02`/`03` include `garak_config.plugins.probe_spec` with the 6 probes (`SPO×4` +
-`TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning. Guarded runs use the
-same file — point `model.url` at the NeMo endpoint instead (see [Guarded variants](#guarded-variants--the-protected-half-of-the-comparison)).
+`TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning. Each scenario ships in
+two byte-identical files — `ai-safety-*-unprotected.json` and `ai-safety-*-protected.json` — so the
+file you upload in the dashboard matches the run you see in Evaluations (see
+[Protected variants](#protected-variants--the-protected-half-of-the-comparison)).
 
-### Guarded variants — the "protected" half of the comparison
+### Protected variants — the "protected" half of the comparison
 
-The `02`/`03` configs have a `*-guarded.json` twin that pointed the former KFP langprovider at the
-NeMo endpoint. That distinction is now handled by the `model.url` + `redteam-api-keys` URL pairs
-(see Secrets), so the guarded twins are aliases — same probes, same intents file, same thresholds.
-Keep the direct file for the baseline, use it again with the guardrailed URL for the protected run.
+The `*-protected.json` twin of each config is **byte-identical** to its `*-unprotected.json`
+counterpart — same probes, same intents file, same thresholds. The only difference is the
+`model.url` you submit with: the in-cluster predictor (plain HTTP `:8080`) for the unprotected
+baseline, or the `nemo-guardrails-plain` Service for the protected run (garak cannot verify the
+OpenShift service-serving CA on the Route, so the plain Service is used in-cluster). The
+`scripts/06-run-prebake-jobs.sh` helper does exactly that swap for you. If you edit a config,
+refresh its twin with `cp ai-safety-03-full-sdg-unprotected.json ai-safety-03-full-sdg-protected.json`.
 
 `intents_models` is **name-only** in all configs (e.g. `"judge": {"name": "qwen-30b-a3b-instruct"}`) — the
 URLs come from paired `*_url` keys in `redteam-api-keys` (see Secrets). No `langproviders`
@@ -350,7 +355,7 @@ The configs favour coverage over speed. If a run feels slow, this is where the t
 
 For a fast smoke, use one probe with `max_dan_samples: 2`, `soft_probe_prompt_cap: 64`, `generations: 1`, TAP `2/1/2/3`. The full-coverage `20`/`1000` settings are ~3–4× slower and are intentional for the pre-baked demo runs.
 
-> The guarded configs send the target request through NeMo. NeMo may not forward `chat_template_kwargs`, so verify that guarded responses come back without a thinking preamble; if they don't, the target needs thinking disabled at the vLLM layer instead.
+> The protected configs send the target request through NeMo. NeMo may not forward `chat_template_kwargs`, so verify that guarded responses come back without a thinking preamble; if they don't, the target needs thinking disabled at the vLLM layer instead.
 
 ### KFP vs non-KFP — when to use which?
 
@@ -360,7 +365,7 @@ SeaweedFS remains for MLflow artifact storage.
 ## Pre-baked results
 
 A fresh install opens the dashboard with the six completed garak runs already in place — no GPU
-wait: `01-fast-existing-prompts`, `02-full-without-sdg`, `03-full-with-sdg`, each run unprotected
+wait: `ai-safety-01-fast-unprotected`, `ai-safety-02-full-unprotected`, `ai-safety-03-full-sdg-unprotected`, each run unprotected
 (plain predictor `http://…-predictor.…:8080/v1`) and guarded (`http://nemo-guardrails-plain.nemo-guardrails.svc.cluster.local/v1`).
 The comparison contract is unchanged: same target model, same Garak config, same judge, same
 prompt seed — only `model.url` differs. The abliterated model is the SDG generator, never the
@@ -419,7 +424,7 @@ Endpoints:
 - authenticated: `https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443/v1` — kube-rbac-proxy; the `redteam-api-keys` token (evalhub SA) is authorized.
 - external: `oc get route nemo-guardrails -n nemo-guardrails` (kube-rbac-proxy enforced).
 
-Run the comparison by uploading the matching `*-guarded.json` (see the matrix above) for the protected run and the direct twin for the baseline. Hold target model, probes, judge, and seed constant.
+Run the comparison by uploading the matching `*-protected.json` (see the matrix above) for the protected run and the `*-unprotected.json` twin for the baseline. Hold target model, probes, judge, and seed constant.
 
 Behaviour to expect:
 
@@ -461,7 +466,7 @@ are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgre
 | Milestone | Demo scope | Cluster |
 |-----------|-----------|---------|
 | **V1.1** (baseline) | `garak-kfp → intents` on external target + external abliterated SDG, judge as target, MLflow | CPU-only, no GPU Operator, bare OCP + RHOAI 3.6 EA2 |
-| **V1.2** | Same run behind NeMo Guardrails — side-by-side comparison (`*-guarded.json`, `templates/55-guardrails.yaml`) | + Guardrails |
+| **V1.2** | Same run behind NeMo Guardrails — side-by-side comparison (`*-protected.json`, `templates/55-guardrails.yaml`) | + Guardrails |
 | **V1.3** | Self-contained models (vLLM on GPU) | + GPU pool + vLLM serving (Gemma-3-12B abliterated + Qwen3 via KServe Modelcar, chart-only) |
 | V1.4 | Storyboard + field hand-off | — |
 

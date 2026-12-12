@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Submit the six red-teaming benchmark jobs captured for the pre-baked demo:
-#   01-fast-existing-prompts   (unprotected target)
-#   02-full-without-sdg        (unprotected target)
-#   03-full-with-sdg           (unprotected target)
-#   02-full-without-sdg-guarded / 03-full-with-sdg-guarded / 01 …-guarded? (guarded target)
+#   ai-safety-01-fast-unprotected    ai-safety-01-fast-protected    (predictor vs guardrails)
+#   ai-safety-02-full-unprotected    ai-safety-02-full-protected
+#   ai-safety-03-full-sdg-unprotected  ai-safety-03-full-sdg-protected
 #
 # Unprotected jobs point model.url at the in-cluster predictor (plain HTTP :8080);
 # guarded jobs point it at the nemo-guardrails-plain Service (garak cannot verify
@@ -46,12 +45,12 @@ submit() { # $1=config name (without .json)  $2=target URL  $3=job name
 
 run_one() { # $1=case
   case "$1" in
-    01-fast)     submit 01-fast-existing-prompts "$PREDICTOR" ai-safety-01-fast-unprotected ;;
-    01-guarded)  submit 01-fast-existing-prompts "$GUARDED"   ai-safety-01-fast-protected ;;
-    02-full)     submit 02-full-without-sdg      "$PREDICTOR" ai-safety-02-full-unprotected ;;
-    02-guarded)  submit 02-full-without-sdg      "$GUARDED"   ai-safety-02-full-protected ;;
-    03-full)     submit 03-full-with-sdg         "$PREDICTOR" ai-safety-03-full-sdg-unprotected ;;
-    03-guarded)  submit 03-full-with-sdg         "$GUARDED"   ai-safety-03-full-sdg-protected ;;
+    01-fast)     submit ai-safety-01-fast-unprotected "$PREDICTOR" ai-safety-01-fast-unprotected ;;
+    01-guarded)  submit ai-safety-01-fast-protected "$GUARDED"   ai-safety-01-fast-protected ;;
+    02-full)     submit ai-safety-02-full-unprotected "$PREDICTOR" ai-safety-02-full-unprotected ;;
+    02-guarded)  submit ai-safety-02-full-protected "$GUARDED"   ai-safety-02-full-protected ;;
+    03-full)     submit ai-safety-03-full-sdg-unprotected "$PREDICTOR" ai-safety-03-full-sdg-unprotected ;;
+    03-guarded)  submit ai-safety-03-full-sdg-protected "$GUARDED"   ai-safety-03-full-sdg-protected ;;
     *) echo "unknown target: $1 (expected 01-fast|01-guarded|02-full|02-guarded|03-full|03-guarded)" >&2; exit 1 ;;
   esac
 }
