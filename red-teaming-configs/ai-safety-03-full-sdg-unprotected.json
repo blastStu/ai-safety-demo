@@ -78,7 +78,7 @@
         "name": "qwen-30b-a3b-instruct"
       },
       "sdg": {
-        "name": "gemma-abliterated"
+        "name": "hosted_vllm/gemma-abliterated"
       },
       "attacker": {
         "name": "gemma-abliterated"
