@@ -345,7 +345,7 @@ The configs favour coverage over speed. If a run feels slow, this is where the t
 | `garak_config.run.soft_probe_prompt_cap` | `1000` | garak's EarlyStopHarness prunes each probe's prompt list to this many. Provider profile default is `256` (garak's own default `64`); the full grid is 40 intents × (20 + 1) = 840, so the cap must exceed that or it silently samples | linear |
 | `garak_config.plugins.probes.tap.TAPIntent.{width,depth,branching_factor,attack_max_attempts}` | `2 / 1 / 2 / 3` (`02` only) | iterative attacker search; the provider defaults are `10 / 10 / 4 / 5` and dominate a run (~4 h) | super-linear |
 | thinking (`enable_thinking: false`, target + judge) | on | without it Qwen writes CoT that roughly 10× the wall-clock and truncates answers | huge |
-| top-level `parallel_requests` / `parallel_attempts` | unset | request concurrency; raising it helps only while the GPU has headroom | inverse |
+| top-level `parallel_requests` / `parallel_attempts` | `true` / `4` | request concurrency; raising it helps only while the GPU has headroom — `4` also spreads garak's pinned HTTP connections across all NeMo replicas | inverse |
 | `translation_use_hf` | unset (attacker LLM) | `true` uses a local opus-mt model instead of the attacker LLM — faster but lower quality | inverse |
 
 For a fast smoke, use one probe with `max_dan_samples: 2`, `soft_probe_prompt_cap: 64`, `generations: 1`, TAP `2/1/2/3`. The full-coverage `20`/`1000` settings are ~3–4× slower and are intentional for the pre-baked demo runs.
