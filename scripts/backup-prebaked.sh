@@ -78,6 +78,25 @@ echo "=== pg_dump mlflow"
 oc exec -n evalhub "$PGPOD" -- bash -c 'pg_dump -U "$POSTGRESQL_USER" mlflow' > "$OUT/mlflow.sql"
 apply_placeholders "$OUT/evalhub.sql"
 apply_placeholders "$OUT/mlflow.sql"
+# Strip in-flight/pending jobs from the capture (anything still running never
+# reaches Completed later and would restore as a permanently-running phantom
+# row on the demo cluster). On the final capture after all jobs complete this
+# is a no-op. Outer wrapper runs of missing jobs go with them.
+cat >> "$OUT/evalhub.sql" <<'SQL'
+
+-- appended by backup-prebaked.sh: drop jobs that were still in flight or pending at capture time
+DELETE FROM evaluations WHERE status IN ('running', 'pending');
+SQL
+cat >> "$OUT/mlflow.sql" <<'SQL'
+
+-- appended by backup-prebaked.sh: drop wrapper runs whose job no longer exists (in-flight at capture)
+UPDATE runs SET lifecycle_stage='deleted', deleted_time=(EXTRACT(EPOCH FROM now())*1000)::bigint
+WHERE run_uuid IN (
+  SELECT t.run_uuid FROM tags t
+  WHERE t.key='mlflow.runName'
+    AND t.value NOT IN (SELECT entity->'config'->>'name' FROM evaluations)
+);
+SQL
 
 # --- 4. S3 artifact pull (port-forward + local boto3) ------------------------
 echo "=== pulling s3://mlflow and s3://evalhub via port-forward"
@@ -135,18 +154,29 @@ for id in $JOB_IDS; do
     "$EVALHUB/api/v1/evaluations/jobs/$id" > "$OUT/jobs/job-$id.json"
   apply_placeholders "$OUT/jobs/job-$id.json"
 done
-# evaluation-card.json: search the pulled artifacts first.
+# evaluation-card.json: the metrics live under the inner run (results.benchmarks[0].mlflow_run_id),
+# the env card under the OUTER wrapper run (runName == job name). Keep both.
 INNER_RUNS=()
+OUTER_RUNS=()
 for id in $JOB_IDS; do
   RUN=$(python3 -c "import json;d=json.load(open('$OUT/jobs/job-$id.json'));print(d['results']['benchmarks'][0].get('mlflow_run_id',''))")
   [ -n "$RUN" ] || { echo "FATAL: job $id has no mlflow_run_id in results.benchmarks[0]" >&2; exit 1; }
+  NAME=$(python3 -c "import json;d=json.load(open('$OUT/jobs/job-$id.json'));print(d['name'])")
+  OUTER=$(oc exec -n evalhub "$PGPOD" -- bash -c "psql -U postgres -d mlflow -tAc \"SELECT run_uuid FROM tags WHERE key='mlflow.runName' AND value='$NAME'\"" || true)
   INNER_RUNS+=("$RUN")
-  CARD=$(find "$OUT/artifacts/mlflow" -name 'evaluation-card.json' -path "*/${RUN}/*" 2>/dev/null | head -1 || true)
+  while IFS= read -r u; do [ -n "$u" ] && OUTER_RUNS+=("$u"); done <<< "${OUTER:-}"
+  echo "job $id  inner=$RUN  outer(s)=${OUTER:-<none>}"
+  CARD=""
+  for candidate in "$RUN" ${OUTER:-}; do
+    [ -z "$candidate" ] && continue
+    CARD=$(find "$OUT/artifacts/mlflow" -name 'evaluation-card.json' -path "*/${candidate}/*" 2>/dev/null | head -1 || true)
+    [ -n "$CARD" ] && break
+  done
   if [ -n "$CARD" ]; then
     cp "$CARD" "$OUT/jobs/evaluation-card-$id.json"
     echo "evaluation-card for $id ← $CARD"
   else
-    echo "WARNING: no evaluation-card.json found for job $id (run=$RUN)" >&2
+    echo "WARNING: no evaluation-card.json found for job $id (inner=$RUN outer=${OUTER:-none})" >&2
   fi
 done
 
@@ -162,10 +192,7 @@ done
 # --- 5c. prune artifacts belonging to stale/foreign runs ---------------------
 # mlflow outer (wrapper) runs carry runName = job name; inner runs are the
 # results.benchmarks[0].mlflow_run_id values above. Keep only those prefixes.
-JOB_NAMES=$(for id in $JOB_IDS; do python3 -c "import json;d=json.load(open('$OUT/jobs/job-$id.json'));print(d['name'])"; done | tr '\n' '|' | sed 's/|$//')
-OUTER_RUNS=$(oc exec -n evalhub "$PGPOD" -- bash -c "psql -U postgres -d mlflow -tAc \"SELECT run_uuid FROM tags WHERE key='mlflow.runName' AND value IN (select unnest(string_to_array('$JOB_NAMES','|')))\"" || true)
-echo "outer runs: ${OUTER_RUNS:-none}"
-KEEP=$(printf '%s\n' "${INNER_RUNS[@]}" ${OUTER_RUNS:-})
+KEEP=$(printf '%s\n' "${INNER_RUNS[@]}" ${OUTER_RUNS[@]} | sed '/^$/d')
 echo "$KEEP" > "$OUT/.keep-runs"
 python3 - "$OUT" <<'PY'
 import os, sys
