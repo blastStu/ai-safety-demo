@@ -27,6 +27,10 @@ metadata:
   namespace: {{ $.Values.evalhub.namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ $.Values.syncWaves.seedResults | default "7" | quote }}
+    # Server-side apply: Argo's default client-side apply stamps the full data
+    # into kubectl.kubernetes.io/last-applied-configuration, which blows the
+    # 256 KiB annotation limit for 480 KiB chunks.
+    argocd.argoproj.io/sync-options: ServerSideApply=true
 data:
   {{ base $path }}: {{ $content | toString | b64enc | quote }}
 {{- end }}
