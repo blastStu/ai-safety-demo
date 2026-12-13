@@ -31,7 +31,9 @@ metadata:
     # into kubectl.kubernetes.io/last-applied-configuration, which blows the
     # 256 KiB annotation limit for 480 KiB chunks.
     argocd.argoproj.io/sync-options: ServerSideApply=true
-data:
+    # kubelet decodes binaryData on mount; plain `data` would project the raw
+    # base64 text (not the binary bytes) into the files and break reassembly.
+binaryData:
   {{ base $path }}: {{ $content | toString | b64enc | quote }}
 {{- end }}
 {{- if not (len $chunks) }}
