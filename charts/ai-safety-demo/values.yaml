@@ -181,6 +181,10 @@ redteam:
 seedResults:
   enabled: true
   force: false
+  # Where the seed hook fetches the pre-baked payload from. Defaults match the
+  # prebaked-results branch; set payloadRef: main once merged.
+  payloadRef: prebaked-results
+  payloadBaseUrl: https://raw.githubusercontent.com/blastStu/ai-safety-demo
 
 # V1.2 — NeMo Guardrails in front of the assessment target.
 # The shipped profile is reused via import_paths, never vendored; see

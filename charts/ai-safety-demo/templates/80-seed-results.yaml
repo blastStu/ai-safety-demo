@@ -1,12 +1,16 @@
 {{- /*
 Restore the pre-baked EvalHub + MLflow state captured on the golden cluster.
 
-The payload lives in files/prebaked/ as gzip chunks (ConfigMaps cap at ~1 MiB)
-plus a plain manifest.json (informational). The hook mounts every chunk,
-reassembles, pushes the artifact trees to SeaweedFS from inside the MLflow pod
-(it carries the S3 credentials and boto3), then restores both Postgres
-databases — placeholder hostnames are substituted with this install's routes —
-and finally restarts MLflow + EvalHub to drop cached connections/state.
+The payload is a single tarball committed at files/prebaked/payload.tar.gz and
+fetched from raw.githubusercontent.com at seed time. ConfigMap transport was a
+dead end: Argo's client-side apply stamps the full payload into an annotation
+that blows the 256 KiB limit, and even server-side apply OOM-killed the GitOps
+controller diffing ~40 MB of binary ConfigMaps. A curl against the public raw
+URL sidesteps both.
+
+The hook curls the tarball, pushes the artifact trees to SeaweedFS via the
+filer API, then restores both Postgres databases — placeholder hostnames are
+substituted with this install's routes — and finally restarts MLflow + EvalHub.
 
 Ordering matters for safe retries: artifacts are pushed BEFORE the databases
 are restored, so a failed/partial run leaves the databases untouched and the
@@ -16,41 +20,9 @@ re-syncs on a live demo do not wipe fresh results; force a re-seed with
 --set seedResults.force=true. Any not-ready condition exits 0 with a warning
 — the next sync retries.
 */ -}}
+{{- $payloadRef := .Values.seedResults.payloadRef | default "prebaked-results" }}
+{{- $base := .Values.seedResults.payloadBaseUrl | default "https://raw.githubusercontent.com/blastStu/ai-safety-demo" }}
 {{- if .Values.seedResults.enabled }}
-{{- $chunks := .Files.Glob "files/prebaked/payload.tar.gz.part-*" }}
-{{- range $path, $content := $chunks }}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: seed-prebaked-part-{{ $path | sha256sum | trunc 8 }}
-  namespace: {{ $.Values.evalhub.namespace }}
-  annotations:
-    argocd.argoproj.io/sync-wave: {{ $.Values.syncWaves.seedResults | default "7" | quote }}
-    # Server-side apply: Argo's default client-side apply stamps the full data
-    # into kubectl.kubernetes.io/last-applied-configuration, which blows the
-    # 256 KiB annotation limit for 480 KiB chunks.
-    argocd.argoproj.io/sync-options: ServerSideApply=true
-    # kubelet decodes binaryData on mount; plain `data` would project the raw
-    # base64 text (not the binary bytes) into the files and break reassembly.
-binaryData:
-  {{ base $path }}: {{ $content | toString | b64enc | quote }}
-{{- end }}
-{{- if not (len $chunks) }}
----
-# No payload committed (files/prebaked/payload.tar.gz.part-* absent) — the seed
-# Job still runs and exits 0 with a warning, so a payload-less chart never fails.
-# Package the payload with scripts/package-prebaked.sh to enable seeding.
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: seed-prebaked-empty
-  namespace: {{ .Values.evalhub.namespace }}
-  annotations:
-    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
-data:
-  placeholder: ""
-{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -60,6 +32,7 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.seedResults | default "7" | quote }}
 data:
+  payload-url: {{ printf "%s/%s/charts/ai-safety-demo/files/prebaked" $base $payloadRef | quote }}
   manifest.json: |
 {{- $manifest := .Files.Glob "files/prebaked/manifest.json" }}
 {{- if $manifest }}
@@ -156,13 +129,27 @@ spec:
               MLN={{ .Values.mlflow.namespace }}
               FORCE={{ .Values.seedResults.force | default false }}
 
-              echo "=== reassembling payload"
-              CHUNKS=$(find /payload -name 'payload.tar.gz.part-*' 2>/dev/null | sort)
-              if [ -z "$CHUNKS" ]; then
-                echo "WARNING: no payload chunks mounted (chart built without files/prebaked) — nothing to seed" >&2
+              echo "=== fetching payload chunks"
+              BASE=$(awk '{print $2}' /manifest/payload-url)
+              echo "payload base: $BASE"
+              : > /tmp/payload.tar.gz
+              n=0; missing=0
+              for i in $(seq -w 0 199); do
+                part="$BASE/payload.tar.gz.part-$i"
+                if curl -fsSL -o /tmp/part.bin "$part"; then
+                  cat /tmp/part.bin >> /tmp/payload.tar.gz
+                  rm -f /tmp/part.bin
+                  n=$((n+1))
+                else
+                  echo "chunk $i not found — payload complete ($n chunks)"
+                  missing=1
+                  break
+                fi
+              done
+              if [ "$missing" != "1" ] || [ "$n" -eq 0 ]; then
+                echo "WARNING: payload fetch failed (chunks=$n) — nothing seeded; next sync retries" >&2
                 exit 0
               fi
-              cat $CHUNKS > /tmp/payload.tar.gz
               gzip -t /tmp/payload.tar.gz || { echo "WARNING: payload corrupt (gzip test failed)" >&2; exit 0; }
               rm -rf /tmp/seed && mkdir -p /tmp/seed && tar -xzf /tmp/payload.tar.gz -C /tmp/seed
 
@@ -252,19 +239,11 @@ spec:
               } || echo "WARNING: evalhub restart failed" >&2
               echo "=== seed complete"
           volumeMounts:
-            - name: chunks
-              mountPath: /payload
+            - name: manifest
+              mountPath: /manifest
               readOnly: true
       volumes:
-        - name: chunks
-          projected:
-            sources:
-              {{- range $path, $content := $chunks }}
-              - configMap:
-                  name: seed-prebaked-part-{{ $path | sha256sum | trunc 8 }}
-              {{- end }}
-              {{- if not (len $chunks) }}
-              - configMap:
-                  name: seed-prebaked-empty
-              {{- end }}
+        - name: manifest
+          configMap:
+            name: seed-prebaked-manifest
 {{- end }}

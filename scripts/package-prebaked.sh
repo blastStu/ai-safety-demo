@@ -30,9 +30,9 @@ mkdir -p "$DEST"
 
 TARBALL="$DEST/.payload.tar.gz.tmp"
 tar -czf "$TARBALL" -C "$IN" evalhub.sql mlflow.sql artifacts jobs manifest.json
-ls -lh "$TARBALL"
+echo "tarball: $(du -h "$TARBALL" | cut -f1)"
 
-CHUNK=491520  # 480 KiB → base64 stays well under the 1 MiB ConfigMap budget
+CHUNK=491520  # 480 KiB — keeps each file under the pre-commit hook's 500 KB limit
 split -b "$CHUNK" -d -a 3 "$TARBALL" "$DEST/payload.tar.gz.part-"
 rm "$TARBALL"
 
