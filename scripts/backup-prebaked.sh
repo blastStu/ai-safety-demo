@@ -268,7 +268,7 @@ for root, dirs, names in os.walk(out):
     for n in names:
         p = os.path.join(root, n)
         rel = os.path.relpath(p, out)
-        if rel == "manifest.json":
+        if rel in ("manifest.json", "placeholders.txt"):
             continue
         with open(p, "rb") as fh:
             files[rel] = hashlib.sha256(fh.read()).hexdigest()
