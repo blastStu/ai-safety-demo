@@ -125,9 +125,9 @@ if [ -z "${JOB_IDS:-}" ]; then
       "$EVALHUB/api/v1/evaluations/jobs" | python3 -c "
 import json,sys
 d=json.load(sys.stdin)
-jobs=[j for j in d.get('items',d.get('jobs',[])) if j.get('status',{}).get('state')=='completed']
-jobs.sort(key=lambda j: j.get('created_at') or j.get('metadata',{}).get('creationTimestamp',''), reverse=True)
-print(' '.join(j['id'] for j in jobs[:6]))")
+jobs=[j for j in d.get('items',[]) if j.get('status',{}).get('state')=='completed']
+jobs.sort(key=lambda j: j.get('resource',{}).get('created_at',''), reverse=True)
+print(' '.join(j['resource']['id'] for j in jobs[:6]))")
 fi
 echo "capturing jobs: $JOB_IDS"
 for id in $JOB_IDS; do
@@ -136,9 +136,12 @@ for id in $JOB_IDS; do
   apply_placeholders "$OUT/jobs/job-$id.json"
 done
 # evaluation-card.json: search the pulled artifacts first.
+INNER_RUNS=()
 for id in $JOB_IDS; do
-  RUN=$(python3 -c "import json;d=json.load(open('$OUT/jobs/job-$id.json'));print(d.get('results',{}).get('mlflow_run_id') or d.get('mlflow_run_id') or '')" 2>/dev/null || true)
-  CARD=$(find "$OUT/artifacts/mlflow" -name 'evaluation-card.json' -path "*${RUN}*" 2>/dev/null | head -1 || true)
+  RUN=$(python3 -c "import json;d=json.load(open('$OUT/jobs/job-$id.json'));print(d['results']['benchmarks'][0].get('mlflow_run_id',''))")
+  [ -n "$RUN" ] || { echo "FATAL: job $id has no mlflow_run_id in results.benchmarks[0]" >&2; exit 1; }
+  INNER_RUNS+=("$RUN")
+  CARD=$(find "$OUT/artifacts/mlflow" -name 'evaluation-card.json' -path "*/${RUN}/*" 2>/dev/null | head -1 || true)
   if [ -n "$CARD" ]; then
     cp "$CARD" "$OUT/jobs/evaluation-card-$id.json"
     echo "evaluation-card for $id ← $CARD"
@@ -155,6 +158,35 @@ while IFS= read -r -d '' f; do
   sed -i.bak -E 's/eyJ[A-Za-z0-9._-]{30,}/[REDACTED-JWT]/g; s/Bearer [A-Za-z0-9._-]{20,}/Bearer [REDACTED]/g' "$f"
   rm -f "$f.bak"
 done
+
+# --- 5c. prune artifacts belonging to stale/foreign runs ---------------------
+# mlflow outer (wrapper) runs carry runName = job name; inner runs are the
+# results.benchmarks[0].mlflow_run_id values above. Keep only those prefixes.
+JOB_NAMES=$(for id in $JOB_IDS; do python3 -c "import json;d=json.load(open('$OUT/jobs/job-$id.json'));print(d['name'])"; done | tr '\n' '|' | sed 's/|$//')
+OUTER_RUNS=$(oc exec -n evalhub "$PGPOD" -- bash -c "psql -U postgres -d mlflow -tAc \"SELECT run_uuid FROM tags WHERE key='mlflow.runName' AND value IN (select unnest(string_to_array('$JOB_NAMES','|')))\"" || true)
+echo "outer runs: ${OUTER_RUNS:-none}"
+KEEP=$(printf '%s\n' "${INNER_RUNS[@]}" ${OUTER_RUNS:-})
+echo "$KEEP" > "$OUT/.keep-runs"
+python3 - "$OUT" <<'PY'
+import os, sys
+out = sys.argv[1]
+keep = set(l.strip() for l in open(os.path.join(out, ".keep-runs")) if l.strip())
+pruned = kept = 0
+root = os.path.join(out, "artifacts")
+for dirpath, dirs, files in os.walk(root):
+    for name in files:
+        path = os.path.join(dirpath, name)
+        if not any(run_id in path for run_id in keep):
+            os.remove(path); pruned += 1
+        else:
+            kept += 1
+# drop now-empty dirs
+for dirpath, dirs, files in os.walk(root, topdown=False):
+    if dirpath != root and not os.listdir(dirpath):
+        os.rmdir(dirpath)
+print(f"artifacts: kept {kept}, pruned {pruned}")
+PY
+rm -f "$OUT/.keep-runs"
 
 # --- 6. manifest --------------------------------------------------------------
 python3 - "$OUT" $JOB_IDS <<'PY'
@@ -184,10 +216,10 @@ fi
 if grep -rInE 'Bearer [A-Za-z0-9._-]{20,}' "$OUT" --exclude-dir=.venv >/dev/null; then
   echo "FATAL: Bearer token found in capture" >&2; fail=1
 fi
-if grep -rInE '(opentlc\.com|openshiftapps\.com|sandbox[0-9]+\.|redhatcloud\.com)' "$OUT" --exclude-dir=.venv >/dev/null; then
-  echo "FATAL: cluster-specific hostname remains in capture" >&2; grep -rInE '(opentlc\.com|openshiftapps\.com|sandbox[0-9]+\.|redhatcloud\.com)' "$OUT" --exclude-dir=.venv | head -5 >&2; fail=1
+if grep -rInE '(opentlc\.com|openshiftapps\.com|sandbox[0-9]+\.|redhatcloud\.com)' "$OUT" --exclude-dir=.venv --exclude=placeholders.txt >/dev/null; then
+  echo "FATAL: cluster-specific hostname remains in capture" >&2; grep -rInE '(opentlc\.com|openshiftapps\.com|sandbox[0-9]+\.|redhatcloud\.com)' "$OUT" --exclude-dir=.venv --exclude=placeholders.txt | head -5 >&2; fail=1
 fi
-if grep -rInE '(sbatters-prebak|sbatters-demo)' "$OUT" --exclude-dir=.venv >/dev/null; then
+if grep -rInE '(sbatters-prebak|sbatters-demo)' "$OUT" --exclude-dir=.venv --exclude=placeholders.txt >/dev/null; then
   echo "FATAL: cluster name remains in capture" >&2; fail=1
 fi
 [ "$fail" = "0" ] || { echo "capture FAILED scrub gates — do not commit anything from $OUT" >&2; exit 1; }

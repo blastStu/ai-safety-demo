@@ -15,10 +15,10 @@ DEST="charts/ai-safety-demo/files/prebaked"
 echo "=== packaging $IN → $DEST"
 
 # Re-run the fail-closed scrub gates on the captured tree before committing it.
-if grep -rInE 'eyJ[A-Za-z0-9._-]{30,}|Bearer [A-Za-z0-9._-]{20,}' "$IN" --exclude-dir=.venv >/dev/null; then
+if grep -rInE 'eyJ[A-Za-z0-9._-]{30,}|Bearer [A-Za-z0-9._-]{20,}' "$IN" --exclude-dir=.venv --exclude=placeholders.txt >/dev/null; then
   echo "FATAL: token found in $IN — refusing to package" >&2; exit 1
 fi
-if grep -rInE '(opentlc\.com|openshiftapps\.com|sandbox[0-9]+\.|redhatcloud\.com|sbatters-prebak|sbatters-demo)' "$IN" --exclude-dir=.venv >/dev/null; then
+if grep -rInE '(opentlc\.com|openshiftapps\.com|sandbox[0-9]+\.|redhatcloud\.com|sbatters-prebak|sbatters-demo)' "$IN" --exclude-dir=.venv --exclude=placeholders.txt >/dev/null; then
   echo "FATAL: cluster-specific hostname/name remains in $IN — refusing to package" >&2; exit 1
 fi
 
@@ -26,7 +26,7 @@ rm -rf "$DEST"
 mkdir -p "$DEST"
 
 TARBALL="$DEST/.payload.tar.gz.tmp"
-tar -czf "$TARBALL" -C "$IN" evalhub.sql mlflow.sql artifacts jobs placeholders.txt manifest.json
+tar -czf "$TARBALL" -C "$IN" evalhub.sql mlflow.sql artifacts jobs manifest.json
 ls -lh "$TARBALL"
 
 CHUNK=491520  # 480 KiB → base64 stays well under the 1 MiB ConfigMap budget
