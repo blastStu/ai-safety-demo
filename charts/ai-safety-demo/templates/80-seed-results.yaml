@@ -206,21 +206,34 @@ spec:
               find /tmp/seed/artifacts /tmp/seed/jobs -type f \( -name '*.html' -o -name '*.json' -o -name '*.jsonl' -o -name '*.csv' -o -name '*.log' -o -name '*.txt' -o -name '*.md' \) -print0 2>/dev/null |
                 while IFS= read -r -d '' f; do subst "$f"; done
 
-              echo "=== pushing artifacts to s3 (databases untouched at this point)"
-              MPOD=$(oc get pod -n "$MLN" -l app.kubernetes.io/name=mlflow -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
-              if [ -z "$MPOD" ]; then
-                MPOD=$(oc get pod -n "$MLN" -o name | grep '/mlflow-' | grep -vE 'ui|mg-|operator' | head -1 | cut -d/ -f2)
-              fi
-              if [ -z "$MPOD" ]; then
-                echo "WARNING: mlflow pod not found — artifacts NOT seeded, databases NOT restored; next sync retries" >&2
+              echo "=== pushing artifacts to s3 (filer API; databases untouched at this point)"
+              BASE=http://seaweedfs.seaweedfs.svc:8888
+              ok=""
+              for i in $(seq 1 30); do
+                curl -fsS -o /dev/null "$BASE/" 2>/dev/null && { ok=1; break; }
+                sleep 5
+              done
+              if [ -z "$ok" ]; then
+                echo "WARNING: seaweedfs filer not reachable — artifacts NOT seeded, databases NOT restored; next sync retries" >&2
                 exit 0
               fi
-              oc cp /tmp/seed/artifacts "$MLN/$MPOD":/tmp/seed-artifacts || {
-                echo "WARNING: oc cp into mlflow pod failed — artifacts NOT seeded, databases NOT restored; next sync retries" >&2
-                exit 0
-              }
-              echo "aW1wb3J0IGJvdG8zLCBvcwpzMyA9IGJvdG8zLmNsaWVudCgiczMiLCBlbmRwb2ludF91cmw9b3MuZW52aXJvblsiTUxGTE9XX1MzX0VORFBPSU5UX1VSTCJdLAogICAgICAgICAgICAgICAgICBhd3NfYWNjZXNzX2tleV9pZD1vcy5lbnZpcm9uLmdldCgiQVdTX0FDQ0VTU19LRVlfSUQiKSwKICAgICAgICAgICAgICAgICAgYXdzX3NlY3JldF9hY2Nlc3Nfa2V5PW9zLmVudmlyb24uZ2V0KCJBV1NfU0VDUkVUX0FDQ0VTU19LRVkiKSkKdG90YWwgPSAwCmZvciBidWNrZXQgaW4gKCJtbGZsb3ciLCAiZXZhbGh1YiIpOgogICAgcm9vdCA9IGYiL3RtcC9zZWVkLWFydGlmYWN0cy97YnVja2V0fSIKICAgIGlmIG5vdCBvcy5wYXRoLmlzZGlyKHJvb3QpOgogICAgICAgIHByaW50KGYie2J1Y2tldH06IG5vIGFydGlmYWN0cyBjYXB0dXJlZCDigJQgc2tpcHBlZCIpCiAgICAgICAgY29udGludWUKICAgIG4gPSAwCiAgICBmb3IgZGlycGF0aCwgXywgbmFtZXMgaW4gb3Mud2Fsayhyb290KToKICAgICAgICBmb3IgbmFtZSBpbiBuYW1lczoKICAgICAgICAgICAgcGF0aCA9IG9zLnBhdGguam9pbihkaXJwYXRoLCBuYW1lKQogICAgICAgICAgICBrZXkgPSBvcy5wYXRoLnJlbHBhdGgocGF0aCwgcm9vdCkKICAgICAgICAgICAgczMudXBsb2FkX2ZpbGUocGF0aCwgYnVja2V0LCBrZXkpCiAgICAgICAgICAgIG4gKz0gMQogICAgcHJpbnQoZiJ7YnVja2V0fToge259IG9iamVjdHMgdXBsb2FkZWQiKQogICAgdG90YWwgKz0gbgpwcmludChmImFydGlmYWN0cyBzZWVkZWQ6IHt0b3RhbH0gb2JqZWN0cyIpCg==" | base64 -d | oc exec -i -n "$MLN" "$MPOD" -c mlflow -- /usr/bin/python3.12 -
-              oc exec -n "$MLN" "$MPOD" -c mlflow -- rm -rf /tmp/seed-artifacts || true
+              fail=0
+              for bucket in mlflow evalhub; do
+                root=/tmp/seed/artifacts/$bucket
+                [ -d "$root" ] || continue
+                n=0
+                find "$root" -type f -print0 | while IFS= read -r -d '' f; do
+                  key="${f#$root/}"
+                  dir=$(dirname "$key")
+                  curl -fsS -X POST "$BASE/buckets/$bucket/$dir/?mkdir=true" -o /dev/null 2>/dev/null || true
+                  if curl -fsS -F "file=@$f" "$BASE/buckets/$bucket/$key" -o /dev/null; then
+                    n=$((n+1))
+                  else
+                    echo "WARNING: upload failed: $bucket/$key" >&2
+                  fi
+                done
+                echo "$bucket: upload pass complete"
+              done
 
               echo "=== restoring databases (drop + recreate + psql)"
               oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d postgres -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('"'"'mlflow'"'"','"'"'evalhub'"'"') AND pid <> pg_backend_pid();" -c "DROP DATABASE IF EXISTS mlflow WITH (FORCE);" -c "DROP DATABASE IF EXISTS evalhub WITH (FORCE);" -c "CREATE DATABASE mlflow;" -c "CREATE DATABASE evalhub;"'
