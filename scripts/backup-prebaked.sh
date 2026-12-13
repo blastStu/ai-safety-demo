@@ -174,6 +174,9 @@ PY
 kill $PF_PID 2>/dev/null || true
 trap - EXIT
 rm -rf "$OUT/.venv"
+# Drop AppleDouble/macOS junk that leaked in from the local filesystem
+find "$OUT/artifacts" -name '._*' -delete
+find "$OUT/artifacts" -name '.DS_Store' -delete
 # Placeholder-substitute text artifacts in place (leaves binaries untouched).
 find "$OUT/artifacts" -type f \( -name '*.html' -o -name '*.json' -o -name '*.jsonl' \
   -o -name '*.csv' -o -name '*.log' -o -name '*.txt' -o -name '*.md' \) -print0 |

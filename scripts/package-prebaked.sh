@@ -18,6 +18,9 @@ echo "=== packaging $IN → $DEST"
 if grep -rInE 'eyJ[A-Za-z0-9._-]{30,}|Bearer [A-Za-z0-9._-]{20,}' "$IN" --exclude-dir=.venv --exclude=placeholders.txt >/dev/null; then
   echo "FATAL: token found in $IN — refusing to package" >&2; exit 1
 fi
+if find "$IN" -name '._*' | grep -q .; then
+  echo "FATAL: AppleDouble files remain in $IN — refusing to package" >&2; exit 1
+fi
 if grep -rInE '(opentlc\.com|openshiftapps\.com|sandbox[0-9]+\.|redhatcloud\.com|sbatters-prebak|sbatters-demo)' "$IN" --exclude-dir=.venv --exclude=placeholders.txt >/dev/null; then
   echo "FATAL: cluster-specific hostname/name remains in $IN — refusing to package" >&2; exit 1
 fi
