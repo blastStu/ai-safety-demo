@@ -41,6 +41,29 @@ PGPOD=$(oc get pod -n evalhub -l app=postgresql --no-headers -o custom-columns=:
 [ -n "$PGPOD" ] || { echo "FATAL: no postgresql pod in evalhub namespace" >&2; exit 1; }
 echo "gates ok (mlflow=$MREADY evalhub=$EREADY pg=$PGPOD)"
 
+# Reactivate the runs of completed jobs before dumping: an earlier blanket
+# lifecycle_stage='deleted' sweep caught them too, and we don't want the seeded
+# demo showing every run as deleted. Inner runs carry tag <jobid>_0, wrapper
+# outer runs carry tag <job name>; restore both to active (plus clear deleted_time).
+COMPLETED_LIST=$(python3 <<'PYEOF'
+import json, ssl, subprocess, urllib.request
+tok = subprocess.check_output(["oc", "whoami", "-t"]).decode().strip()
+host = subprocess.check_output(["oc", "get", "route", "evalhub", "-n", "evalhub", "-o", "jsonpath={.spec.host}"]).decode().strip()
+req = urllib.request.Request(f"https://{host}/api/v1/evaluations/jobs",
+    headers={"Authorization": f"Bearer {tok}", "X-Tenant": "evalhub"})
+ctx = ssl._create_unverified_context()
+d = json.load(urllib.request.urlopen(req, context=ctx))
+done = [j for j in d.get("items", []) if j.get("status", {}).get("state") == "completed"]
+names = ",".join("'" + j["name"] + "'" for j in done)
+tags = ",".join("'" + j["resource"]["id"] + "_0'" for j in done)
+print(names + "|" + tags)
+PYEOF
+)
+COMPLETED_NAMES=${COMPLETED_LIST%%|*}
+INNER_TAGS=${COMPLETED_LIST##*|}
+echo "reactivating inner runs ($INNER_TAGS) and wrapper runs ($COMPLETED_NAMES)"
+oc exec -n evalhub "$PGPOD" -- bash -c "psql -U postgres -d mlflow -v ON_ERROR_STOP=1 -c \"UPDATE runs SET lifecycle_stage='active', deleted_time=NULL WHERE run_uuid IN (SELECT run_uuid FROM tags WHERE key='mlflow.runName' AND value IN ($COMPLETED_NAMES,$INNER_TAGS))\""
+
 # --- 2. Discover route hosts for placeholder substitution --------------------
 DASHBOARD_HOST=$(oc get route rhods-dashboard -n redhat-ods-applications -o jsonpath='{.spec.host}')
 EVALHUB_HOST=$(oc get route evalhub -n evalhub -o jsonpath='{.spec.host}')
@@ -78,25 +101,46 @@ echo "=== pg_dump mlflow"
 oc exec -n evalhub "$PGPOD" -- bash -c 'pg_dump -U "$POSTGRESQL_USER" mlflow' > "$OUT/mlflow.sql"
 apply_placeholders "$OUT/evalhub.sql"
 apply_placeholders "$OUT/mlflow.sql"
+EVALHUB_HOST=${EVALHUB_HOST:-$(oc get route evalhub -n evalhub -o jsonpath='{.spec.host}')}
+EVALHUB="https://$EVALHUB_HOST"
+TOK=$(oc whoami -t)
 # Strip in-flight/pending jobs from the capture (anything still running never
 # reaches Completed later and would restore as a permanently-running phantom
-# row on the demo cluster). On the final capture after all jobs complete this
-# is a no-op. Outer wrapper runs of missing jobs go with them.
+# row on the demo cluster). pg_dump empties search_path, so all appended SQL is
+# schema-qualified (public.*). On the final capture after all jobs complete
+# these deletes match nothing.
 cat >> "$OUT/evalhub.sql" <<'SQL'
 
 -- appended by backup-prebaked.sh: drop jobs that were still in flight or pending at capture time
-DELETE FROM evaluations WHERE status IN ('running', 'pending');
+DELETE FROM public.evaluations WHERE status IN ('running', 'pending');
 SQL
-cat >> "$OUT/mlflow.sql" <<'SQL'
+# Wrapper (outer) runs of the in-flight jobs, by runName == job name, with their tag rows.
+INFLIGHT_NAMES=$(curl -sk -H "Authorization: Bearer $TOK" -H "X-Tenant: evalhub" \
+    "$EVALHUB/api/v1/evaluations/jobs" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)
+names=[j['name'] for j in d.get('items',[]) if j.get('status',{}).get('state') in ('running','pending')]
+print(','.join(repr(n) for n in names))")
+if [ -n "$INFLIGHT_NAMES" ]; then
+  OUTER=$(oc exec -n evalhub "$PGPOD" -- bash -c "psql -U postgres -d mlflow -tAc \"SELECT run_uuid FROM public.tags WHERE key='mlflow.runName' AND value IN ($INFLIGHT_NAMES)\"" || true)
+  if [ -n "$OUTER" ]; then
+    IDS=$(echo "$OUTER" | sed "s/^/'/; s/$/'/" | paste -sd, -)
+    cat >> "$OUT/mlflow.sql" <<SQL
 
--- appended by backup-prebaked.sh: drop wrapper runs whose job no longer exists (in-flight at capture)
-UPDATE runs SET lifecycle_stage='deleted', deleted_time=(EXTRACT(EPOCH FROM now())*1000)::bigint
-WHERE run_uuid IN (
-  SELECT t.run_uuid FROM tags t
-  WHERE t.key='mlflow.runName'
-    AND t.value NOT IN (SELECT entity->'config'->>'name' FROM evaluations)
-);
+-- appended by backup-prebaked.sh: drop wrapper runs of in-flight jobs and their tags
+DELETE FROM public.tags WHERE run_uuid IN ($IDS);
+DELETE FROM public.metrics WHERE run_uuid IN ($IDS);
+DELETE FROM public.params WHERE run_uuid IN ($IDS);
+DELETE FROM public.latest_metrics WHERE run_uuid IN ($IDS);
+DELETE FROM public.runs WHERE run_uuid IN ($IDS);
 SQL
+    echo "stripped in-flight wrapper runs: $IDS"
+  else
+    echo "no in-flight wrapper runs found"
+  fi
+else
+  echo "no in-flight jobs — no wrapper stripping needed"
+fi
 
 # --- 4. S3 artifact pull (port-forward + local boto3) ------------------------
 echo "=== pulling s3://mlflow and s3://evalhub via port-forward"
