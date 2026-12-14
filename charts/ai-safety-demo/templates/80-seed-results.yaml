@@ -130,7 +130,7 @@ spec:
               FORCE={{ .Values.seedResults.force | default false }}
 
               echo "=== fetching payload chunks"
-              BASE=$(awk '{print $2}' /manifest/payload-url)
+              BASE=$(awk '{print $1}' /manifest/payload-url)
               echo "payload base: $BASE"
               : > /tmp/payload.tar.gz
               n=0; missing=0
