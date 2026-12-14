@@ -166,9 +166,9 @@ spec:
               done
 
               echo "=== idempotency check"
-              EXISTING=$(oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d evalhub -tAc "SELECT count(*) FROM evaluations" 2>/dev/null' || echo 0)
-              if [ "${EXISTING:-0}" != "0" ] && [ "$FORCE" != "true" ]; then
-                echo "evalhub already holds $EXISTING evaluations — not overwriting (seedResults.force=true to override)"
+              EXISTING=$(oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U postgres -d evalhub -tAc "SELECT count(*) FROM evaluations" 2>/dev/null' || echo "missing")
+              if [ "${EXISTING:-missing}" != "0" ] && [ "$FORCE" != "true" ]; then
+                echo "evalhub already holds $EXISTING evaluations (or is unreachable) — not overwriting (seedResults.force=true to override)"
                 exit 0
               fi
 
@@ -223,9 +223,12 @@ spec:
               done
 
               echo "=== restoring databases (drop + recreate + psql)"
-              oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d postgres -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('"'"'mlflow'"'"','"'"'evalhub'"'"') AND pid <> pg_backend_pid();" -c "DROP DATABASE IF EXISTS mlflow WITH (FORCE);" -c "DROP DATABASE IF EXISTS evalhub WITH (FORCE);" -c "CREATE DATABASE mlflow;" -c "CREATE DATABASE evalhub;"'
-              oc exec -i -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d mlflow -v ON_ERROR_STOP=1 -q' < /tmp/seed/mlflow.sql
-              oc exec -i -n "$NS" "$PGPOD" -- bash -c 'psql -U "$POSTGRESQL_USER" -d evalhub -v ON_ERROR_STOP=1 -q' < /tmp/seed/evalhub.sql
+              # Must run as the postgres superuser (via the pod's local trust):
+              # the evalhub role cannot CREATE DATABASE, and PG15+ no longer grants
+              # CREATE on schema public to PUBLIC.
+              oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('"'"'mlflow'"'"','"'"'evalhub'"'"') AND pid <> pg_backend_pid();" -c "DROP DATABASE IF EXISTS mlflow WITH (FORCE);" -c "DROP DATABASE IF EXISTS evalhub WITH (FORCE);" -c "CREATE DATABASE mlflow OWNER evalhub;" -c "CREATE DATABASE evalhub OWNER evalhub;"'
+              oc exec -i -n "$NS" "$PGPOD" -- bash -c 'psql -U postgres -d mlflow -v ON_ERROR_STOP=1 -q' < /tmp/seed/mlflow.sql
+              oc exec -i -n "$NS" "$PGPOD" -- bash -c 'psql -U postgres -d evalhub -v ON_ERROR_STOP=1 -q' < /tmp/seed/evalhub.sql
               echo "databases restored"
 
               echo "=== restarting mlflow + evalhub"
