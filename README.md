@@ -296,6 +296,13 @@ scripts/                # 00-check → … → 04-evalhub → 05-run-garak → 0
 `provider: garak`. Upload it in the RHOAI dashboard at **Develop & train → Evaluations →
 Start evaluation run → `garak` → `intents` → Upload**.
 
+> **3.6 GA note:** the Start evaluation run page has a native **Test data source** dropdown
+> (`None` / **S3 — object storage** / PVC / Git repository / Hugging Face dataset). To use it
+> instead of the benchmark-default prompts, pick **S3** and point it at the seeded
+> `red-teaming-configs/intents.csv` (bucket `evalhub`, key `red-teaming-configs/intents.csv`) —
+> same file 01/02 fetch by default. No flag fiddling is required; the Evaluations UI flags itself
+> as Technology Preview while its backend is GA.
+
 ### Matrix — 3 configs (pick by depth)
 
 | # | What it does | File |
