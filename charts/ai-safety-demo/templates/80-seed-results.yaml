@@ -165,6 +165,15 @@ spec:
                 sleep 5
               done
 
+              echo "=== schema convergence"
+              # Idempotent. Runs BEFORE the idempotency check so an already-seeded
+              # install from a pre-GA payload converges on re-sync instead of no-op.
+              if oc exec -n "$NS" "$PGPOD" -- bash -c "psql -U postgres -d evalhub -v ON_ERROR_STOP=1 -c \"ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS workload_type TEXT NOT NULL DEFAULT 'evaluation';\"" >/dev/null 2>&1; then
+                echo "evaluations schema converged (workload_type)"
+              else
+                echo "evalhub database not present yet — migration will run after restore"
+              fi
+
               echo "=== idempotency check"
               EXISTING=$(oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U postgres -d evalhub -tAc "SELECT count(*) FROM evaluations" 2>/dev/null' || echo "missing")
               if [ "${EXISTING:-missing}" != "0" ] && [ "$FORCE" != "true" ]; then
