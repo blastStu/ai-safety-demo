@@ -43,10 +43,10 @@ metadata:
   namespace: {{ .Values.operators.rhoai.namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | quote }}
-    ai-safety-demo/revision: "4"
+    ai-safety-demo/revision: "5"
 data:
   dsc-patch.yaml: |
-    apiVersion: datasciencecluster.opendatahub.io/v2
+    apiVersion: datasciencecluster.opendatahub.io/v3
     kind: DataScienceCluster
     metadata:
       name: default-dsc
@@ -55,15 +55,14 @@ data:
         aipipelines:
           managementState: {{ .Values.rhoai.dsc.components.aipipelines }}
         dashboard:
-          managementState: {{ .Values.rhoai.dsc.components.dashboard }}
+          standard:
+            managementState: {{ .Values.rhoai.dsc.components.dashboard }}
+          maasPortal:
+            managementState: Removed
         kserve:
           managementState: {{ .Values.rhoai.dsc.components.kserve }}
           rawDeploymentServiceConfig: {{ .Values.rhoai.dsc.components.kserveRawDeploymentServiceConfig }}
           nim:
-            managementState: Removed
-          wva:
-            managementState: Removed
-          modelsAsService:
             managementState: Removed
         trustyai:
           managementState: {{ .Values.rhoai.dsc.components.trustyai }}
@@ -89,7 +88,7 @@ metadata:
     # and avoids Job.spec.template immutability failures on later syncs.
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
-    ai-safety-demo/revision: "4"
+    ai-safety-demo/revision: "5"
 spec:
   template:
     spec:
@@ -145,7 +144,7 @@ metadata:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.evalhub | default "6" | quote }}
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
-    ai-safety-demo/revision: "4"
+    ai-safety-demo/revision: "5"
 spec:
   template:
     spec:

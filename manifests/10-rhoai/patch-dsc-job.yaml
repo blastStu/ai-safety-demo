@@ -5,7 +5,7 @@ metadata:
   namespace: redhat-ods-operator
   annotations:
     argocd.argoproj.io/sync-wave: "2"
-    ai-safety-demo/revision: "2"
+    ai-safety-demo/revision: "3"
 spec:
   template:
     spec:
@@ -50,20 +50,25 @@ metadata:
   name: dsc-patches
   namespace: redhat-ods-operator
   annotations:
-    ai-safety-demo/revision: "2"
+    ai-safety-demo/revision: "3"
 data:
   dsc-patch.yaml: |
-    apiVersion: datasciencecluster.opendatahub.io/v2
+    apiVersion: datasciencecluster.opendatahub.io/v3
     kind: DataScienceCluster
     metadata:
       name: default-dsc
     spec:
       components:
         dashboard:
-          managementState: Managed
+          standard:
+            managementState: Managed
+          maasPortal:
+            managementState: Removed
         workbenches:
           managementState: Managed
           workbenchNamespace: rhods-notebooks
+          workbenchesV2:
+            managementState: Removed
         aipipelines:
           managementState: Managed
         kserve:
@@ -71,34 +76,13 @@ data:
           rawDeploymentServiceConfig: Headless
           nim:
             managementState: Removed
-          modelsAsService:
-            managementState: Removed
-          wva:
-            managementState: Removed
         trustyai:
           managementState: Managed
         mlflowoperator:
           managementState: Managed
         kueue:
           managementState: Removed
-        modelregistry:
-          managementState: Removed
-          registriesNamespace: rhoai-model-registries
-        ray:
-          managementState: Removed
         trainer:
-          managementState: Removed
-        feastoperator:
-          managementState: Removed
-        llamastackoperator:
-          managementState: Removed
-        ogx:
-          managementState: Removed
-        mcplifecycleoperator:
-          managementState: Removed
-        aigateway:
-          managementState: Removed
-        sparkoperator:
           managementState: Removed
   odhdashboardconfig-patch.yaml: |
     spec:
