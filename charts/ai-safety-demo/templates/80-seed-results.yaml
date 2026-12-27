@@ -229,6 +229,10 @@ spec:
               oc exec -n "$NS" "$PGPOD" -- bash -c 'psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('"'"'mlflow'"'"','"'"'evalhub'"'"') AND pid <> pg_backend_pid();" -c "DROP DATABASE IF EXISTS mlflow WITH (FORCE);" -c "DROP DATABASE IF EXISTS evalhub WITH (FORCE);" -c "CREATE DATABASE mlflow OWNER evalhub;" -c "CREATE DATABASE evalhub OWNER evalhub;"'
               oc exec -i -n "$NS" "$PGPOD" -- bash -c 'psql -U postgres -d mlflow -v ON_ERROR_STOP=1 -q' < /tmp/seed/mlflow.sql
               oc exec -i -n "$NS" "$PGPOD" -- bash -c 'psql -U postgres -d evalhub -v ON_ERROR_STOP=1 -q' < /tmp/seed/evalhub.sql
+              # The pre-GA capture predates eval-hub 1.0.x's workload_type column;
+              # GA queries it unconditionally. Idempotent migration for restored dumps.
+              oc exec -n "$NS" "$PGPOD" -- bash -c "psql -U postgres -d evalhub -v ON_ERROR_STOP=1 -c \"ALTER TABLE evaluations ADD COLUMN IF NOT EXISTS workload_type TEXT NOT NULL DEFAULT 'evaluation';\"" \
+                || echo "WARNING: workload_type migration failed — the evaluations jobs API will 500" >&2
               echo "databases restored"
 
               echo "=== restarting mlflow + evalhub"
