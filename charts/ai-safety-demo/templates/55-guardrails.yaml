@@ -1,9 +1,9 @@
 {{- /*
 V1.2 — NeMo Guardrails proxied endpoint.
 
-Design (validated on 3.6 EA2):
+Design (validated on 3.6 EA2, re-checked against 3.6 GA):
   * The shipped default profile is mounted untouched as its own nemoConfig
-    ("guardrails-all") — we never vendor its content, so EA2/GA differences
+    ("guardrails-all") — we never vendor its content, so GA/EA2 differences
     (HF ids vs bundled model paths, label casing) follow the operator.
   * A tiny chart-owned config ("guardrails-chat") adds only the main model and
     `import_paths` to the mounted profile. NeMo merges the imported YAML/colang

@@ -43,7 +43,7 @@ metadata:
   namespace: {{ .Values.operators.rhoai.namespace }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | quote }}
-    ai-safety-demo/revision: "3"
+    ai-safety-demo/revision: "4"
 data:
   dsc-patch.yaml: |
     apiVersion: datasciencecluster.opendatahub.io/v2
@@ -77,8 +77,6 @@ data:
     spec:
       dashboardConfig:
         disableLMEval: {{ .Values.rhoai.dashboard.disableLMEval }}
-        externalModels: {{ .Values.rhoai.dashboard.externalModels }}
-        modelCapabilities: {{ .Values.rhoai.dashboard.modelCapabilities }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -91,7 +89,7 @@ metadata:
     # and avoids Job.spec.template immutability failures on later syncs.
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
-    ai-safety-demo/revision: "3"
+    ai-safety-demo/revision: "4"
 spec:
   template:
     spec:
@@ -134,10 +132,10 @@ spec:
           configMap:
             name: dsc-patches
 ---
-# The dashboard (and its OdhDashboardConfig) is created by the RHOAI operator
-# after the DSC patch, so the wave-2 job above usually cannot patch the flags.
-# This late hook waits for the config and applies them; without them the
-# Evaluations/LM-eval UI stays hidden. Re-runs every sync; never fails it.
+# 3.6 GA seeds the OdhDashboardConfig with Evaluations enabled, so the operator
+# creates the config with the right values after the DSC patch. This late hook
+# re-applies disableLMEval: false as a safety net for installs where the page
+# stays hidden. Re-runs every sync; never fails it.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -147,7 +145,7 @@ metadata:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.evalhub | default "6" | quote }}
     argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded,HookFailed,HookError
-    ai-safety-demo/revision: "3"
+    ai-safety-demo/revision: "4"
 spec:
   template:
     spec:

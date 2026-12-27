@@ -104,5 +104,3 @@ data:
     spec:
       dashboardConfig:
         disableLMEval: false
-        externalModels: true
-        modelCapabilities: true

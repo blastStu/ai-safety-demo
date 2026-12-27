@@ -1,8 +1,8 @@
 # Default values for ai-safety-demo.
 # These defaults reproduce the V1.1 state proven on l68x6 with `oc apply -k overlays/rhdp`
-# (RHOAI 3.6 EA2 / beta channel, Manual InstallPlan approval, SeaweedFS 20Gi, DSPA + MLflow
+# (RHOAI 3.6 GA / stable-3.6, Manual InstallPlan approval, SeaweedFS 20Gi, DSPA + MLflow
 # + EvalHub garak-kfp single tenancy + TrustyAIService v1, optional GPU via NFD + NVIDIA GPU Operator).
-# For RHOAI 3.6 EA2 the docs live under the 3.5 documentation root — see rosa-cluster-skill/references/rhoai-3.6-ea2.md.
+# RHOAI 3.6 GA docs live under the 3.6 documentation root (3.6 GA released 2026-12).
 #
 # Secrets: the SeaweedFS/Postgres values here are the same non-sensitive placeholders
 # already committed under manifests/. redteam-api-keys is NEVER templated by this chart
@@ -39,9 +39,9 @@ operators:
     # patch Job still runs, so the components are enabled either way.
     enabled: true
     namespace: redhat-ods-operator
-    # RHOAI 3.6 EA2 — beta channel. Final GA will move to stable-3.6.
-    channel: beta
-    startingCSV: rhods-operator.3.6.0-ea.2
+    # RHOAI 3.6 GA — stable-3.6 channel.
+    channel: stable-3.6
+    startingCSV: rhods-operator.3.6.0
 
 # GPU stack — NFD + NVIDIA GPU Operator. Enabled by default for RHDP
 # (bare cluster + 2× g6e.2xlarge via derived MachineSet); set to false
@@ -83,15 +83,15 @@ rhoai:
       trustyai: Managed
       mlflowoperator: Managed
       kueue: Removed
-      # 3.6 EA2 defaults trainer to Managed, which errors without the JobSet operator
+      # 3.6 defaults trainer to Managed, which errors without the JobSet operator
       # (ModulesReady=False → DSC never Ready). The demo does no training — disable it.
       trainer: Removed
-  # Dashboard flags needed for Develop & train -> Evaluations / external OpenAI-compatible targets.
-  # 3.6 EA2 adds modelCapabilities (tool calling / vision / streaming columns).
+  # Dashboard flag for Develop & train -> Evaluations.
+  # 3.6 GA seeds the OdhDashboardConfig with disableLMEval: false, so this is a
+  # belt-and-braces patch for installs where the page stays hidden.
+  # (externalModels/modelCapabilities were EA2-era knobs — gone from the GA schema.)
   dashboard:
     disableLMEval: false
-    externalModels: true
-    modelCapabilities: true
 
 evalhub:
   namespace: evalhub

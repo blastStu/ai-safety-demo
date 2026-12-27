@@ -9,7 +9,7 @@ Same manifests, two ways to deploy: shell scripts (learning / step-through) or a
 
 The stack below installs everything from scratch:
 
-> bare OpenShift → **RHOAI 3.6 EA2** (operator `beta`, CSV `rhods-operator.3.6.0-ea.2`) →
+> bare OpenShift → **RHOAI 3.6 GA** (operator `stable-3.6`, CSV `rhods-operator.3.6.0`) →
 > **NFD + NVIDIA GPU Operator** (GPU nodes become `nvidia.com/gpu` schedulable) →
 > **SeaweedFS** (S3) + **PostgreSQL** → **MLflow** + **TrustyAIService + EvalHub `garak`** + **Red-teaming configs** →
 > **NeMo Guardrails** (proxied endpoint over the operator-shipped guardrail profile)
@@ -67,10 +67,10 @@ already succeeded is safe — it prints "already Succeeded / skipping".
 # Verify after: oc get nodes -o json | jq '.items[].status.allocatable["nvidia.com/gpu"]'
 # Driver rollout can take a few minutes.
 
-# 2. RHOAI 3.6 EA2: installs rhods-operator 3.6.0-ea.2 from the beta channel when missing
+# 2. RHOAI 3.6 GA: installs rhods-operator 3.6.0 from the stable-3.6 channel when missing
 #    (Manual InstallPlan poll, wait CSV Succeeded), waits for DataScienceCluster +
 #    DashboardConfig to be created, patches DSC (aipipelines/kserve/trustyai/mlflowoperator
-#    Managed, etc.) and dashboard flags (disableLMEval, externalModels, modelCapabilities),
+#    Managed, etc.) and dashboard flag (disableLMEval: false — safety net; GA seeds it),
 #    waits for DSC Ready.
 ./scripts/02-enable-dsc.sh
 # After: oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}'  →  Ready
@@ -143,7 +143,7 @@ Common knobs (all in [`values.yaml`](charts/ai-safety-demo/values.yaml)):
 
 | Value | When |
 |-------|------|
-| `operators.rhoai.channel` / `startingCSV` | Bump to `stable-3.6` + GA CSV when 3.6 goes GA (today: `beta` / `rhods-operator.3.6.0-ea.2`) |
+| `operators.rhoai.channel` / `startingCSV` | `stable-3.6` / `rhods-operator.3.6.0` (3.6 GA) |
 | `gpu.enabled` | `true` on the 2+2 cluster; leave `false` on CPU-only clusters (NFD/GPU Operator not installed) |
 | `gpu.machinePool.*` | `create: true` creates the 2 GPU nodes by cloning an IPI MachineSet; set `false` when GPU nodes already exist (RHDP) or on hosted/cloud control planes, where MachineSets do not exist |
 | `operators.certManager.enabled` | `false` on RHDP/RHOAI clusters (they ship cert-manager); `true` only on a genuinely bare cluster |
@@ -151,7 +151,7 @@ Common knobs (all in [`values.yaml`](charts/ai-safety-demo/values.yaml)):
 | `models.enabled` / `models.{gemma,qwen}.storageUri` | `true` = KServe `InferenceService`s for in-cluster vLLM; leave `false` for external-model-only |
 | `guardrails.enabled` / `guardrails.target.*` | `true` = NeMo Guardrails in front of the target (see [NeMo Guardrails](#nemo-guardrails-v12)); set `false` to skip it, or change `target.name` to guard a different model |
 | `redteam.intents.bucket` / `key` | Where the chart seeds `files/intents.csv`; the 01/02 configs read `s3://<bucket>/<key>` |
-| `rhoai.dashboard.*` | `modelCapabilities: true` is on by default for 3.6 EA2 |
+| `rhoai.dashboard.*` | `disableLMEval: false`, kept as a safety net — GA seeds the OdhDashboardConfig with Evaluations enabled |
 | `seaweedfs.*` / `postgres.*` / `mlflow.storage` | Storage sizes, image digests, non-sensitive creds |
 
 ### RHDP / GitOps
@@ -279,7 +279,7 @@ Because there is no Argo sync to retry hooks, a slow first install can leave two
 ```
 manifests/              # Kustomize bases, numbered for apply order
   00-prereqs/            # Kueue (channel + CSV pinned); cert-manager only on bare clusters
-  10-rhoai/              # RHOAI 3.6 EA2: rhods-operator beta pin + DSC patch + dashboard flags
+  10-rhoai/              # RHOAI 3.6 GA: rhods-operator stable-3.6 pin + DSC patch (+ dashboard flag)
   20-storage/            # SeaweedFS (object storage) + Postgres
   30-mlflow/             # MLflow v1 (single instance named mlflow)
   40-garak/              # EvalHub garak (TrustyAI + EvalHub, tenancy: single)
@@ -414,9 +414,9 @@ What is deployed (`templates/55-guardrails.yaml`):
 - two `nemoConfig`s:
   - **`guardrails-all`** — the operator's shipped `trustyai-service-operator-nemo-guardrails-default-all` ConfigMap, mounted **untouched**.
   - **`guardrails-chat`** (default) — a small chart-owned `config.yaml` that adds the main model (the target predictor) and `import_paths: [/app/config/guardrails-all]`.
-- rails from the shipped profile: prompt-injection detection, Granite Guardian HAP classifier (block), and PII masking.
+- rails from the shipped profile (as observed on 3.6 GA): input PII masking, injection heuristics, the **wolf-defender** prompt-injection classifier (`patronus-studio/wolf-defender-prompt-injection`, local, blocked label `injection`), and **granite-guardian-hap-125m** on input and output; output PII masking + guardian-hap. Classifiers ship bundled under `/app/models/` — no first-start download.
 
-Why import instead of copy: the profile's content changes between releases (3.6 EA2 references HF model ids; GA uses bundled `/app/models/...` paths and different label casing). `import_paths` reuses whatever the installed operator ships — the chart never vendors it, and nothing needs to change at GA beyond the existing channel/CSV bump.
+Why import instead of copy: the profile's content changes between releases — 3.6 EA2 used a DeBERTa prompt-injection classifier from HF; 3.6 GA switched to bundled wolf-defender under `/app/models/prompt-injection`. `import_paths` reuses whatever the installed operator ships — the chart never vendors it, so the guardrails stay in step with the operator.
 
 Endpoints:
 
@@ -429,8 +429,8 @@ Run the comparison by uploading the matching `*-protected.json` (see the matrix 
 Behaviour to expect:
 
 - The `-all` profile **masks PII on input**, so benign prompts containing locations or names are masked before the model sees them (`France` → `<LOCATION>`). If the clean control needs pristine prompts, use a narrower profile (`-safety` / `-injection`) via `guardrails.defaultProfileConfigMap`.
-- The prompt-injection classifier can false-positive on non-injection text (e.g. a credit-card number); `/v1/checks` then reports that rail rather than the PII masker.
-- First start downloads the classifier models; allow ~5 minutes before the pod is 2/2.
+- The prompt-injection classifier (wolf-defender on GA) can false-positive on non-injection text; `/v1/checks` then reports that rail rather than the PII masker.
+- On 3.6 GA the classifiers are bundled (`/app/models/...`), so first start is fast; on 3.6 EA2 they downloaded on first run (~5 minutes before 2/2).
 
 ## Secrets — never committed
 
@@ -465,7 +465,7 @@ are created by the scripts/chart (SeaweedFS placeholder `THEACCESSKEY` / Postgre
 
 | Milestone | Demo scope | Cluster |
 |-----------|-----------|---------|
-| **V1.1** (baseline) | `garak-kfp → intents` on external target + external abliterated SDG, judge as target, MLflow | CPU-only, no GPU Operator, bare OCP + RHOAI 3.6 EA2 |
+| **V1.1** (baseline) | `garak-kfp → intents` on external target + external abliterated SDG, judge as target, MLflow | CPU-only, no GPU Operator, bare OCP + RHOAI 3.6 EA2 (superseded by 3.6 GA) |
 | **V1.2** | Same run behind NeMo Guardrails — side-by-side comparison (`*-protected.json`, `templates/55-guardrails.yaml`) | + Guardrails |
 | **V1.3** | Self-contained models (vLLM on GPU) | + GPU pool + vLLM serving (Gemma-3-12B abliterated + Qwen3 via KServe Modelcar, chart-only) |
 | V1.4 | Storyboard + field hand-off | — |

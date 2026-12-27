@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Phase 2 — install RHOAI 3.6 EA2 (beta channel) + flip DSC to demo target set
-# On a bare RHDP cluster there is no RHOAI yet; this installs it from the beta channel
+# Phase 2 — install RHOAI 3.6 GA (stable-3.6 channel) + flip DSC to demo target set
+# On a bare RHDP cluster there is no RHOAI yet; this installs it from the stable-3.6 channel
 # then patches the DSC/dashboard. On a cluster with RHOAI already, it just patches.
 set -euo pipefail
 
-echo "=== RHOAI operator install (beta / 3.6.0-ea.2) ==="
-if oc get csv -n redhat-ods-operator rhods-operator.3.6.0-ea.2 2>/dev/null | grep -q Succeeded; then
-  echo "rhods-operator.3.6.0-ea.2 already Succeeded — skipping install"
+echo "=== RHOAI operator install (stable-3.6 / 3.6.0) ==="
+if oc get csv -n redhat-ods-operator rhods-operator.3.6.0 2>/dev/null | grep -q Succeeded; then
+  echo "rhods-operator.3.6.0 already Succeeded — skipping install"
 else
-  echo "Installing rhods-operator from beta channel..."
+  echo "Installing rhods-operator from stable-3.6 channel..."
   oc apply -k manifests/10-rhoai/rhods-operator
   # Approve Manual InstallPlan (OLM creates it asynchronously)
   for attempt in 1 2 3 4 5 6; do
@@ -24,7 +24,7 @@ else
     sleep 5
   done
   echo "Waiting for rhods-operator CSV Succeeded (up to 5 min)..."
-  oc wait --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s -n redhat-ods-operator csv rhods-operator.3.6.0-ea.2 2>/dev/null \
+  oc wait --for=jsonpath='{.status.phase}'=Succeeded --timeout=300s -n redhat-ods-operator csv rhods-operator.3.6.0 2>/dev/null \
     || echo "Check: oc get csv -n redhat-ods-operator"
 fi
 echo
@@ -53,7 +53,7 @@ fi
 echo "Current DSC phase: $(oc get datasciencecluster default-dsc -o jsonpath='{.status.phase}' 2>/dev/null || echo 'not found')"
 echo "Patching default-dsc from manifests/10-rhoai/dsc-patch.yaml..."
 oc patch datasciencecluster default-dsc --type=merge --patch-file manifests/10-rhoai/dsc-patch.yaml
-echo "Patching OdhDashboardConfig (modelCapabilities + externalModels) — best-effort (absent on 3.6)..."
+echo "Patching OdhDashboardConfig (disableLMEval: false) — best-effort (GA seeds sane defaults; safety net)..."
 if oc get odhdashboardconfig odh-dashboard-config -n redhat-ods-applications >/dev/null 2>&1; then
   oc patch odhdashboardconfig odh-dashboard-config -n redhat-ods-applications --type=merge --patch-file manifests/10-rhoai/odhdashboardconfig-patch.yaml
 else

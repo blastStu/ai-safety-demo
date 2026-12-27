@@ -12,7 +12,7 @@ similar) who own model safety. Session: one time-boxed run, "unprotected vs prot
 two MLflow reports side by side.
 
 The demo is intentionally narrow in 2026-11: bare OpenShift with **2 CPU + 2 GPU**
-worker nodes → **RHOAI 3.6 EA2** (`beta` / `rhods-operator.3.6.0-ea.2`) → NFD + NVIDIA
+worker nodes → **RHOAI 3.6 GA** (`stable-3.6` / `rhods-operator.3.6.0`) → NFD + NVIDIA
 GPU Operator (GPU becomes `nvidia.com/gpu` schedulable) → DSPA + SeaweedFS (S3) + Postgres
 → MLflow + TrustyAIService + **EvalHub `garak` (`intents` 01/02/03 variants)** + **in-cluster vLLM** (Gemma-3-12b abliterated + Qwen3-6 via `60-models`, default) → **NeMo Guardrails** (`55-guardrails.yaml`, V1.2) fronting the target with the operator-shipped guardrail profile.
 
@@ -47,7 +47,7 @@ Pick **one** path. Don't mix them on the same cluster.
 **A — Scripts (learning / step-through, recommended when you're driving live):**
 Follow [README → Path 1](README.md#path-1--scripts-learning-experience) in order:
 `00-check` (sanity check, GPU count, packagemanifest) → `01-prereqs` →
-`01b-gpu` (auto-skips on CPU-only, `gpu.machinePool.create` only matters for Helm) → `02-dsc` (installs RHOAI 3.6 EA2, patches DSC + dashboard) → `03-storage+mlflow` → `04-evalhub` (provider `garak`). Every step has a `Ready`/`Available` gate; let it finish before the next one. `00-check` saying "No DataScienceCluster yet" on a bare cluster is expected. Models **and Guardrails** are Helm-only; scripts have no `06-models` / guardrails step — use Helm for in-cluster vLLM and NeMo.
+`01b-gpu` (auto-skips on CPU-only, `gpu.machinePool.create` only matters for Helm) → `02-dsc` (installs RHOAI 3.6 GA, patches DSC + dashboard flag) → `03-storage+mlflow` → `04-evalhub` (provider `garak`). Every step has a `Ready`/`Available` gate; let it finish before the next one. `00-check` saying "No DataScienceCluster yet" on a bare cluster is expected. Models **and Guardrails** are Helm-only; scripts have no `06-models` / guardrails step — use Helm for in-cluster vLLM and NeMo.
 
 **B — Helm (one-shot / RHDP / CI):**
 Follow [README → Path 2](README.md#path-2--helm-one-shot--rhdp) — `helm upgrade --install
@@ -86,10 +86,11 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
 - **Never prefix in-cluster model names with `hosted_vllm/`.** That is a LiteLLM convention; raw vLLM serves `gemma-abliterated` and returns 404 for `hosted_vllm/gemma-abliterated`, which silently disables translation (0 non-English prompts) and TAP (one attempt per intent, no attack rounds).
 - **The configs run high coverage on purpose**: `max_dan_samples: 20` (all 20 DAN variants) on the four SPO classes and `soft_probe_prompt_cap: 1000` (40 intents × 21 = 840 prompts per probe) — ~3–4× slower than the provider profile's 5/256. Other cost knobs: `run.generations`, TAP `width/depth/branching_factor/attack_max_attempts` (02 only; trimmed 2/1/2/3), thinking off (biggest single win), and unset `parallel_requests/attempts`. Lower these for a fast smoke; see the README's "Cost knobs" table.
 - **Qwen3 thinks by default** and shares `max_tokens` with its answer, so garak records truncated reasoning and the judge grades that. The configs disable it (`model_parameters.extra_body.chat_template_kwargs.enable_thinking: false`, same on the judge). Do **not** set `MulticlassJudge.response_schema` on this garak build: it expects the full OpenAI wrapper (`{name, schema, strict}`); a raw schema makes every judge call fail (`detector_results: [None]`) and ASR silently reads 0. If guarded responses still show a thinking preamble, NeMo is dropping the kwarg — disable thinking at vLLM instead.
-- **The Dashboard Evaluations page is hidden unless `disableLMEval: false` + `externalModels: true` +
-  `modelCapabilities: true` are set. On 3.6 the `OdhDashboardConfig` is created only after the DSC
-  enables the dashboard, so the chart applies them from a late (wave-6) `patch-dashboard-flags`
-  hook; a browser refresh is enough.
+- **The Dashboard Evaluations page was hidden on 3.6 EA2 unless `disableLMEval: false` +
+  `externalModels: true` + `modelCapabilities: true` were set. On 3.6 GA the operator seeds the
+  `OdhDashboardConfig` with Evaluations enabled (and the upload-test-data field is native); the
+  chart keeps only a `disableLMEval: false` safety net in `patch-dashboard-flags` (wave 6). The
+  GA config is created after the DSC enables the dashboard, so keep the hook.
 - **Guardrails (`55-guardrails`)**: it **imports** the operator-shipped default profile (`import_paths` to the mounted `guardrails-all` nemoConfig) rather than vendoring it, so EA2-vs-GA content differences follow the operator. Don't copy the profile into the chart. Patching the operator's *copied* ConfigMap does not stick — it reverts on reconcile. The guardrails service is `https://nemo-guardrails.nemo-guardrails.svc.cluster.local:443` with auth on; the evalhub default SA token authorizes it (SAR is unscoped `get services`).
 - **A DSC created from the chart's minimal patch leaves every unnamed component `Removed`** — including `dashboard` (no console link, no Evaluations UI). The chart now seeds a missing DSC from the operator's `alm-examples` and names `dashboard: Managed`; on an existing cluster patch it and wait for `DashboardReady=True`.
 - **garak result download needs a trusted `k8s_url`.** The adapter's sidecar reads the Data Connection secret through `k8s_url` in `redteam-api-keys`; `https://kubernetes.default.svc` fails TLS (`x509: certificate signed by unknown authority`). The chart uses the public API URL from `infrastructures.config.openshift.io`.
@@ -97,8 +98,9 @@ oc get nodes -o json | jq -r '.items[] | "\(.metadata.name): nvidia.com/gpu=\(.s
 - **Garak cannot verify NeMo's 8443 cert** (service-serving CA, not in the job image). Use the `nemo-guardrails-plain` Service (`http :80 → pod 8000`) for in-cluster scans; the external Route keeps auth. `intents.csv` is embedded in `charts/ai-safety-demo/files/` and seeded to `s3://evalhub/red-teaming-configs/intents.csv` by the `45-redteam-intents` hook — keep `red-teaming-configs/intents.csv` identical to it.
 - **In-cluster predictor URLs are plain `http` on `:8080`** — `https` on that port fails. The red-teaming configs use `http`.
 - The `-all` guardrail profile **masks PII on input**, so benign prompts get masked (`France` → `<LOCATION>`); the injection classifier can also false-positive on non-injection text. First NeMo start downloads the classifiers (~5 min).
-- 3.6 GA will move RHOAI from `beta` to `stable-3.6` with a new CSV — bump both
-  `charts/ai-safety-demo/values.yaml` and `manifests/10-rhoai/rhods-operator/subscription.yaml` then.
+- 3.6 GA is in use (`stable-3.6` / `rhods-operator.3.6.0`). On 3.7 EA1 the shipped `-all` profile
+  differs again (wolf-defender with a language gate) — keep the chart importing the operator's
+  profile rather than vendoring it.
 
 ## For the rare maintainer pass
 
