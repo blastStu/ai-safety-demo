@@ -117,6 +117,11 @@ spec:
               echo "Patching DataScienceCluster default-dsc..."
               oc patch datasciencecluster default-dsc --type=merge --patch-file=/manifests/dsc-patch.yaml
               echo "Patched DSC"
+              # 3.6 GA: dashboard pods call the models directly for Validate-connection;
+              # the KServe predictor NetworkPolicy only admits namespaces in the ingress
+              # group. The dashboard namespace is operator-managed (chart can't own it),
+              # so admit it here. Best-effort; never fails the sync.
+              oc label namespace redhat-ods-applications policy-group.network.openshift.io/ingress= --overwrite || true
               if oc get odhdashboardconfig odh-dashboard-config -n redhat-ods-applications >/dev/null 2>&1; then
                 oc patch odhdashboardconfig odh-dashboard-config -n redhat-ods-applications --type=merge --patch-file=/manifests/odhdashboardconfig-patch.yaml
                 echo "Patched OdhDashboardConfig"
