@@ -99,6 +99,32 @@ spec:
       port: 80
       targetPort: 8000
 ---
+# The operator-shipped guardrails NetworkPolicy (trustyai-np-*) grants :8443/:8444
+# to the own namespace, the openshift-ingress payload-processing pods and
+# namespaces with network.openshift.io/policy-group=ingress — and nothing on
+# :8000. This additive policy admits the evalhub namespace on the app listener
+# so in-cluster evaluators (garak) can call the plain Service. Additive to the
+# operator's policy; it does not narrow it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nemo-guardrails-plain-from-evalhub
+  namespace: {{ $g.namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.configMaps | default "1" | quote }}
+spec:
+  podSelector:
+    matchLabels:
+      app: nemo-guardrails
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.evalhub.namespace }}
+      ports:
+        - port: 8000
+          protocol: TCP
+---
 apiVersion: trustyai.opendatahub.io/v1alpha1
 kind: NemoGuardrails
 metadata:

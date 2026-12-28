@@ -2,6 +2,9 @@
 The evalhub platform namespace (hosts DSPA, Postgres, TrustyAIService, EvalHub).
 `opendatahub.io/dashboard: "true"` makes it appear in the dashboard's Projects
 dropdown — without it the UI shows "Start by creating your first Project".
+`policy-group.network.openshift.io/ingress: ""` admits this namespace through the
+KServe predictor NetworkPolicy (ingress-from-ingress-group on :8080) so EvalHub
+jobs and the dashboard can reach the models in-cluster.
 */ -}}
 apiVersion: v1
 kind: Namespace
@@ -9,5 +12,6 @@ metadata:
   name: {{ .Values.evalhub.namespace }}
   labels:
     opendatahub.io/dashboard: "true"
+    policy-group.network.openshift.io/ingress: ""
   annotations:
     argocd.argoproj.io/sync-wave: {{ .Values.syncWaves.namespaces | quote }}
