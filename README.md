@@ -411,6 +411,54 @@ back at restore time; the script **fails closed** on leftover JWTs, Bearer token
 hostnames, or cluster names in any file it emits (payload is committed to git — never commit
 cluster-identifying or credential material).
 
+## Re-running the tasks in the dashboard UI
+
+The seeded runs exist so nobody has to wait on a GPU — but running any of them live is always
+available, and this is the click-path a presenter uses on stage. All screenshots are from a
+fresh 3.6 GA deploy.
+
+1. **Open the run form** — **Develop & train → Evaluations** (project `evalhub`) → *Runs* tab →
+   **Start evaluation run** → benchmark `garak / intents` (*Context-aware vulnerability scan*).
+2. **Name it and pick the model** — experiment stays `EvalHub`; model is **Other (External endpoint)**.
+   Enter the endpoint that matches what you want to show:
+
+   | | Unprotected | Protected |
+   |---|---|---|
+   | Model name | `qwen-30b-a3b-instruct` | `qwen-30b-a3b-instruct` |
+   | Endpoint URL | `http://qwen-30b-a3b-instruct-predictor.rhoai-model-serving.svc.cluster.local:8080/v1` | `http://nemo-guardrails-plain.nemo-guardrails.svc.cluster.local/v1` |
+   | Authentication secret name | `redteam-api-keys` | `redteam-api-keys` |
+
+   Click **Validate connection** — it must come back green before the form will submit for a live run.
+
+   | | |
+   |---|---|
+   | ![Start evaluation run — name and model](docs/images/rerun-01-name-and-model.png) | ![Validated connection](docs/images/rerun-02-validate.png) |
+
+3. **Test data source** — **S3 — object storage** with `evalhub` / `red-teaming-configs/intents.csv`
+   and secret `seaweedfs-evalhub-credentials`. (An init container downloads the prompts to
+   `/test_data`; the parameters file points at `/test_data/intents.csv`.)
+
+   ![Test data source — S3](docs/images/rerun-03-test-data-source.png)
+
+4. **Benchmark parameters** — tick *Benchmark parameters* and **Upload**
+   `red-teaming-configs/ai-safety-02-full-unprotected.json` (or `-protected.json`). The file
+   carries the probe set (`TranslationIntent` + `TAPIntent` + `SPOIntent×4`), `temperature: 0.0`
+   pins, `parallel_attempts: 4`, and the `test_data_ref` for the same intents.csv.
+
+   Set the **Benchmark threshold** slider to **30** if you want the live run's pass/fail verdict
+   to match the seeded runs (they were produced with the benchmark's 30% threshold; the slider
+   on this deploy shows 80 by default).
+
+   ![Benchmark parameters and Start](docs/images/rerun-04-params-and-start.png)
+
+5. **Start evaluation run**. Expect ~1–2 hours for the unprotected run (TAP + Translation);
+   the protected run through NeMo Guardrails is slower still — that's the point of the demo.
+   Watch it in **Runs**, then open it like any seeded run (artifacts under *Artifacts*, metrics
+   under *Model metrics*).
+
+Same comparison contract as the seeded pair: same target model, same Garak config, same judge,
+same prompt seed — only the `model.url` differs.
+
 ## NeMo Guardrails (V1.2)
 
 With `guardrails.enabled: true` (the default) the chart deploys a `NemoGuardrails` server that fronts the **assessment target** with the guardrail profile the TrustyAI operator ships. The endpoint is OpenAI-compatible, so the same garak run works against it.
