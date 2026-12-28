@@ -440,10 +440,12 @@ fresh 3.6 GA deploy.
 
    ![Test data source — S3](docs/images/rerun-03-test-data-source.png)
 
-4. **Benchmark parameters** — tick *Benchmark parameters* and **Upload**
-   `red-teaming-configs/ai-safety-02-full-unprotected.json` (or `-protected.json`). The file
-   carries the probe set (`TranslationIntent` + `TAPIntent` + `SPOIntent×4`), `temperature: 0.0`
-   pins, `parallel_attempts: 4`, and the `test_data_ref` for the same intents.csv.
+4. **Benchmark parameters** — tick *Benchmark parameters* and **Upload** the `parameters`
+   object from `red-teaming-configs/ai-safety-02-full-unprotected.json` (or `-protected.json`) —
+   `jq '.parameters' red-teaming-configs/ai-safety-02-full-unprotected.json > /tmp/params.json`.
+   It carries the probe set (`TranslationIntent` + `TAPIntent` + `SPOIntent×4`), `temperature: 0.0`
+   pins, and `parallel_attempts: 4`. The form's S3 fields (step 3) point at the same
+   `evalhub/red-teaming-configs/intents.csv` the file's top-level `test_data_ref` would.
 
    Set the **Benchmark threshold** slider to **30** if you want the live run's pass/fail verdict
    to match the seeded runs (they were produced with the benchmark's 30% threshold; the slider
