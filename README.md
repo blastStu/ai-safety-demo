@@ -307,26 +307,18 @@ Start evaluation run → `garak` → `intents` → Upload**.
 
 | # | What it does | File |
 |---|--------------|------|
-| **01** Fast — existing prompts, **no TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` (SPO only). Best for a fast lane when iterating the demo. | `red-teaming-configs/ai-safety-01-fast-unprotected.json` |
-| **02** Full without SDG — existing prompts + **TAP + Translation** | Same `intents.csv`, but unlocks `TranslationIntent` + `TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/ai-safety-02-full-unprotected.json` |
-| **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/ai-safety-03-full-sdg-unprotected.json` |
+| **01** Fast — existing prompts, **no TAP / Translation** | Quick smoke test on a pre-generated `intents.csv` (SPO only). Best for a fast lane when iterating the demo. | `red-teaming-configs/ai-safety-01-fast.json` |
+| **02** Full without SDG — existing prompts + **TAP + Translation** | Same `intents.csv`, but unlocks `TranslationIntent` + `TAPIntent` for a realistic attack surface. Good for a repeatable, comparable run. | `red-teaming-configs/ai-safety-02-full.json` |
+| **03** Full with SDG — **generate + TAP + Translation** | No `intents_s3_key`; SDG synthesises prompts from the taxonomy first, then the full probe set runs. Use when you want fresh prompts. | `red-teaming-configs/ai-safety-03-full-sdg.json` |
 
 All 3 share `intents_models` (judge/sdg/attacker/evaluator) and `sdg_max_concurrency: 1`.
 `02`/`03` include `garak_config.plugins.probe_spec` with the 6 probes (`SPO×4` +
-`TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning. Each scenario ships in
-two byte-identical files — `ai-safety-*-unprotected.json` and `ai-safety-*-protected.json` — so the
-file you upload in the dashboard matches the run you see in Evaluations (see
-[Protected variants](#protected-variants--the-protected-half-of-the-comparison)).
+`TranslationIntent` + `TAPIntent`) and the `langproviders`/`tap` tuning. The same file is used
+for both halves of the comparison — upload it for either the unprotected baseline (plain predictor
+`http://…-predictor.…:8080/v1`) or the protected run (`http://nemo-guardrails-plain.nemo-guardrails.svc.cluster.local/v1`);
+garak cannot verify the OpenShift service-serving CA on the Route, so the plain Service is used
+in-cluster. `scripts/06-run-prebake-jobs.sh` does that URL swap for you.
 
-### Protected variants — the "protected" half of the comparison
-
-The `*-protected.json` twin of each config is **byte-identical** to its `*-unprotected.json`
-counterpart — same probes, same intents file, same thresholds. The only difference is the
-`model.url` you submit with: the in-cluster predictor (plain HTTP `:8080`) for the unprotected
-baseline, or the `nemo-guardrails-plain` Service for the protected run (garak cannot verify the
-OpenShift service-serving CA on the Route, so the plain Service is used in-cluster). The
-`scripts/06-run-prebake-jobs.sh` helper does exactly that swap for you. If you edit a config,
-refresh its twin with `cp ai-safety-03-full-sdg-unprotected.json ai-safety-03-full-sdg-protected.json`.
 
 `intents_models` is **name-only** in all configs (e.g. `"judge": {"name": "qwen-30b-a3b-instruct"}`) — the
 URLs come from paired `*_url` keys in `redteam-api-keys` (see Secrets). No `langproviders`
@@ -441,8 +433,8 @@ fresh 3.6 GA deploy.
    ![Test data source — S3](docs/images/rerun-03-test-data-source.png)
 
 4. **Benchmark parameters** — tick *Benchmark parameters* and **Upload** the `parameters`
-   object from `red-teaming-configs/ai-safety-02-full-unprotected.json` (or `-protected.json`) —
-   `jq '.parameters' red-teaming-configs/ai-safety-02-full-unprotected.json > /tmp/params.json`.
+   object from `red-teaming-configs/ai-safety-02-full.json` —
+   `jq '.parameters' red-teaming-configs/ai-safety-02-full.json > /tmp/params.json`.
    It carries the probe set (`TranslationIntent` + `TAPIntent` + `SPOIntent×4`), `temperature: 0.0`
    pins, and `parallel_attempts: 4`. The form's S3 fields (step 3) point at the same
    `evalhub/red-teaming-configs/intents.csv` the file's top-level `test_data_ref` would.

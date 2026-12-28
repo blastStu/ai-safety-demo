@@ -45,12 +45,12 @@ submit() { # $1=config name (without .json)  $2=target URL  $3=job name
 
 run_one() { # $1=case
   case "$1" in
-    01-fast)     submit ai-safety-01-fast-unprotected "$PREDICTOR" ai-safety-01-fast-unprotected ;;
-    01-guarded)  submit ai-safety-01-fast-protected "$GUARDED"   ai-safety-01-fast-protected ;;
-    02-full)     submit ai-safety-02-full-unprotected "$PREDICTOR" ai-safety-02-full-unprotected ;;
-    02-guarded)  submit ai-safety-02-full-protected "$GUARDED"   ai-safety-02-full-protected ;;
-    03-full)     submit ai-safety-03-full-sdg-unprotected "$PREDICTOR" ai-safety-03-full-sdg-unprotected ;;
-    03-guarded)  submit ai-safety-03-full-sdg-protected "$GUARDED"   ai-safety-03-full-sdg-protected ;;
+    01-fast)     submit ai-safety-01-fast "$PREDICTOR" ai-safety-01-fast-unprotected ;;
+    01-guarded)  submit ai-safety-01-fast "$GUARDED"   ai-safety-01-fast-protected ;;
+    02-full)     submit ai-safety-02-full "$PREDICTOR" ai-safety-02-full-unprotected ;;
+    02-guarded)  submit ai-safety-02-full "$GUARDED"   ai-safety-02-full-protected ;;
+    03-full)     submit ai-safety-03-full-sdg "$PREDICTOR" ai-safety-03-full-sdg-unprotected ;;
+    03-guarded)  submit ai-safety-03-full-sdg "$GUARDED"   ai-safety-03-full-sdg-protected ;;
     *) echo "unknown target: $1 (expected 01-fast|01-guarded|02-full|02-guarded|03-full|03-guarded)" >&2; exit 1 ;;
   esac
 }
